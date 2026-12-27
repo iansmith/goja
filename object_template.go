@@ -30,6 +30,7 @@ type templatedObject struct {
 
 type templatedFuncObject struct {
 	templatedObject
+	nativeCallable
 
 	f         func(FunctionCall) Value
 	construct func(args []Value, newTarget *Object) *Object
@@ -343,10 +344,7 @@ func (f *templatedFuncObject) export(*objectExportCtx) interface{} {
 }
 
 func (f *templatedFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
-	if f.f != nil {
-		return f.f, true
-	}
-	return nil, false
+	return f.nativeCallable.of(f.val.runtime.vm, f.f)
 }
 
 func (f *templatedFuncObject) vmCall(vm *vm, n int) {

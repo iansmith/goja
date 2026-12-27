@@ -127,6 +127,12 @@ type asyncArrowFuncObject struct {
 
 type nativeFuncObject struct {
 	baseFuncObject
+	nativeCallable
+}
+
+// nativeCallable is what Go code calls a native function with, made at the first call.
+type nativeCallable struct {
+	call func(FunctionCall) Value
 }
 
 // iteratorNextFunction contains a special shortcut which can be used to get the next iterator result without
@@ -774,6 +780,25 @@ func (f *baseFuncObject) hasInstance(v Value) bool {
 	return hasInstance(f.val, v)
 }
 
+func (f *nativeFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
+	return f.nativeCallable.of(f.val.runtime.vm, f.callFn)
+}
+
+func (c *nativeCallable) of(vm *vm, fn func(FunctionCall) Value) (func(FunctionCall) Value, bool) {
+	if fn == nil {
+		return nil, false
+	}
+	if c.call == nil {
+		c.call = func(call FunctionCall) Value {
+			vm.pushNativeCtx()
+			ret := fn(call)
+			vm.popCtx()
+			return ret
+		}
+	}
+	return c.call, true
+}
+
 func (f *nativeFuncObject) defaultConstruct(ccall func(ConstructorCall) *Object, args []Value, newTarget *Object) *Object {
 	obj := f.createInstance(newTarget)
 	ret := ccall(ConstructorCall{
@@ -1290,8 +1315,7 @@ func (g *generatorObject) tryNested(fn func()) *Exception {
 	g.state = genStateExecuting
 	defer func() { g.state = state }() // also after an interrupt, which vm.try panics with
 	return vm.try(func() {
-		vm.pushCtx()
-		vm.prg, vm.sb = nil, -1
+		vm.pushNativeCtx()
 		fn()
 		vm.popCtx()
 	})

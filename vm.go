@@ -1082,6 +1082,13 @@ func (vm *vm) pushCtx() {
 	vm.saveCtx(ctx)
 }
 
+// pushNativeCtx is pushCtx for Go code that calls a built-in function, or a step of one, which can call another and so
+// on, without a function of the script in between. The frame counts, but is not in a stack trace.
+func (vm *vm) pushNativeCtx() {
+	vm.pushCtx()
+	vm.prg, vm.sb = nil, -1
+}
+
 func (vm *vm) restoreCtx(ctx *context) {
 	vm.prg, vm.stash, vm.privEnv, vm.newTarget, vm.result, vm.pc, vm.sb, vm.args =
 		ctx.prg, ctx.stash, ctx.privEnv, ctx.newTarget, ctx.result, ctx.pc, ctx.sb, ctx.args
