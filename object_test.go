@@ -843,3 +843,16 @@ func BenchmarkAddString(b *testing.B) {
 		}
 	}
 }
+
+func TestObjectToPrimitiveMessage(t *testing.T) {
+	const SCRIPT = `
+	for (const v of [Object.create(null), {toString: null, valueOf: null}, {toString() { return {} }, valueOf() { return [] }}, {[Symbol.toPrimitive]() { return {} }}]) {
+		for (const f of [String, Number, v => v + "", v => ` + "`${v}`" + `, v => [v].join()]) {
+			let thrown;
+			try { f(v) } catch (e) { thrown = e }
+			assert.sameValue(String(thrown), "TypeError: Cannot convert object to primitive value");
+		}
+	}
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
