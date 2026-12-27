@@ -1,8 +1,8 @@
 package goja
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"os"
 	"runtime/debug"
 	"testing"

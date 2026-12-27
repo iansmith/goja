@@ -1288,14 +1288,13 @@ func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Except
 func (g *generatorObject) tryNested(fn func()) *Exception {
 	vm, state := g.gen.vm, g.state
 	g.state = genStateExecuting
-	ex := vm.try(func() {
+	defer func() { g.state = state }() // also after an interrupt, which vm.try panics with
+	return vm.try(func() {
 		vm.pushCtx()
 		vm.prg, vm.sb = nil, -1
 		fn()
 		vm.popCtx()
 	})
-	g.state = state
-	return ex
 }
 
 func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, done bool) {
