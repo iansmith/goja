@@ -44,3 +44,10 @@ run("parse, reviver, deep", function () { return JSON.parse("[".repeat(300000) +
 run("stringify, replacer, deep", function () { return JSON.stringify(nested(300000), function (k, v) { return v }) });
 run("stringify, some levels", function () { return JSON.stringify(nested(1000)).length });
 run("many proxies", function () { var p = {}; for (var i = 0; i < 1000; i++) p = new Proxy(p, {}); return p.x });
+[10, 100, 1000].forEach(function (n) {
+  function bound(f) { for (var i = 0; i < n; i++) f = f.bind(); return f }
+  run("calls itself through " + n + " binds", function () { function f() { return b() } var b = bound(f); return f() });
+  run("constructs itself through " + n + " binds", function () { function F() { return new B() } var B = bound(F); return new F() });
+  run("bound " + n * 5 + " times", function () { return bound(bound(bound(bound(bound(function () { return 1 })))))() });
+  run("bound " + n * 5 + " times, new", function () { return new (bound(bound(bound(bound(bound(function () { this.x = 1 }))))))().x });
+});

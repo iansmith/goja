@@ -42,5 +42,17 @@
 "parse, reviver, deep: RangeError",
 "stringify, replacer, deep: RangeError",
 "stringify, some levels: 2002",
-"many proxies: undefined"
+"many proxies: undefined",
+"calls itself through 10 binds: RangeError",
+"constructs itself through 10 binds: RangeError",
+"bound 50 times: 1",
+"bound 50 times, new: 1",
+"calls itself through 100 binds: RangeError",
+"constructs itself through 100 binds: RangeError",
+"bound 500 times: 1",
+"bound 500 times, new: 1",
+"calls itself through 1000 binds: RangeError",
+"constructs itself through 1000 binds: RangeError",
+"bound 5000 times: 1",
+"bound 5000 times, new: 1"
 ]
