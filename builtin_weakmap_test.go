@@ -250,3 +250,115 @@ func TestWeakMapWellKnownSymbolKeyConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// The list of keys of a weakMap does not grow with keys that are gone or removed, and its indexes stay right.
+func TestWeakMapKeys(t *testing.T) {
+	vm := New()
+	wm := &weakMap{}
+	other := &weakMap{}
+	var keep []*Object
+	value := func(i int) Value { return valueInt(i) }
+	for i := range 5000 {
+		key := vm.NewObject()
+		refs := key.getWeakMapRefs(true)
+		if i%3 == 0 {
+			other.set(refs, value(-i))
+		}
+		wm.set(refs, value(i))
+		if i%5 == 0 {
+			keep = append(keep, key)
+			for range 3 {
+				if !wm.remove(refs) || wm.has(refs) || wm.remove(refs) {
+					t.Fatal("not removed")
+				}
+				wm.set(refs, value(i))
+			}
+		}
+		if i%1000 == 999 {
+			runtime.GC()
+		}
+	}
+	for n, key := range keep {
+		i, refs := n*5, key.getWeakMapRefs(false)
+		if v := wm.get(refs); v != value(i) {
+			t.Fatalf("key %d has %v", i, v)
+		}
+		if has := other.has(refs); has != (i%3 == 0) || has && other.get(refs) != value(-i) {
+			t.Fatalf("key %d has %v in the other map", i, other.get(refs))
+		}
+	}
+	if n := cap(wm.keys.keys); n > 5000 {
+		t.Errorf("there is room for %d keys, %d are left", n, len(keep))
+	}
+	key := keep[0].getWeakMapRefs(false)
+	for range 100_000 {
+		wm.remove(key)
+		wm.set(key, value(1))
+	}
+	if n := cap(wm.keys.keys); n > 5000 {
+		t.Errorf("there is room for %d keys after removing and adding one", n)
+	}
+	for _, key := range keep {
+		wm.remove(key.getWeakMapRefs(false))
+	}
+	for _, key := range keep {
+		if refs := key.getWeakMapRefs(false); wm.has(refs) || len(refs.more) > 1 {
+			t.Fatal("the map has a key that was removed")
+		}
+	}
+	runtime.KeepAlive(wm)
+	runtime.KeepAlive(other)
+}
+
+// A weakMap that is gone leaves nothing in its keys.
+func TestWeakMapRelease(t *testing.T) {
+	vm := New()
+	keys := make([]*Object, 100)
+	for i := range keys {
+		keys[i] = vm.NewObject()
+	}
+	for range 3 {
+		wm := &weakMap{}
+		for _, key := range keys {
+			wm.set(key.getWeakMapRefs(true), valueTrue)
+		}
+	}
+	left := 0
+	for range 50 {
+		runtime.GC()
+		left = 0
+		for _, key := range keys {
+			refs := key.getWeakMapRefs(false)
+			refs.Lock()
+			left += len(refs.more)
+			if refs.first.keys != nil {
+				left++
+			}
+			refs.Unlock()
+		}
+		if left == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%d entries are left", left)
+}
+
+func BenchmarkWeakMapSet(b *testing.B) {
+	vm := New()
+	var wm weakMap
+	b.ReportAllocs()
+	for b.Loop() {
+		wm.set(vm.NewObject().getWeakMapRefs(true), valueTrue)
+	}
+}
+
+func BenchmarkWeakMapGet(b *testing.B) {
+	vm := New()
+	var wm weakMap
+	refs := vm.NewObject().getWeakMapRefs(true)
+	wm.set(refs, valueTrue)
+	for b.Loop() {
+		wm.get(refs)
+	}
+}
