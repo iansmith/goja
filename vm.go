@@ -512,6 +512,7 @@ type vm struct {
 	result    Value
 
 	maxCallStackSize int
+	nativeDepth      int // see enterNative
 
 	stashAllocs int
 
@@ -1067,7 +1068,7 @@ func (vm *vm) saveCtx(ctx *context) {
 
 // checkCallStack returns the exception pushCtx() would throw, or nil if there is room for another frame.
 func (vm *vm) checkCallStack() *Exception {
-	if len(vm.callStack) > vm.maxCallStackSize {
+	if len(vm.callStack)+vm.nativeDepth > vm.maxCallStackSize {
 		return vm.exceptionFromValue(rangeError("Maximum call stack size exceeded"))
 	}
 	return nil
@@ -1082,11 +1083,19 @@ func (vm *vm) pushCtx() {
 	vm.saveCtx(ctx)
 }
 
-// pushNativeCtx is pushCtx for Go code that calls a built-in function, or a step of one, which can call another and so
-// on, without a function of the script in between. The frame counts, but is not in a stack trace.
-func (vm *vm) pushNativeCtx() {
-	vm.pushCtx()
-	vm.prg, vm.sb = nil, -1
+// enterNative counts a call from Go of a built-in function, or of a step of one, which can call another and so on,
+// without a function of the script in between. A deferred leaveNative has to follow. It is not a frame on callStack, as
+// a host can recover from a panic of the function by itself, sees the frames in CaptureCallStack(), and has the promise
+// jobs run once there are none.
+func (vm *vm) enterNative() {
+	if ex := vm.checkCallStack(); ex != nil {
+		panic(ex)
+	}
+	vm.nativeDepth++
+}
+
+func (vm *vm) leaveNative() {
+	vm.nativeDepth--
 }
 
 func (vm *vm) restoreCtx(ctx *context) {

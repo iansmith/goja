@@ -40,9 +40,9 @@ func (h *iteratorHelperObject) nextResult(_ Value) (Value, bool) {
 			h.state = iteratorHelperCompleted
 		}
 	}()
-	r.vm.pushNativeCtx() // the underlying iterator can be a helper too, and so on
+	r.vm.enterNative() // the underlying iterator can be a helper too, and so on
+	defer r.vm.leaveNative()
 	value, ok := h.step()
-	r.vm.popCtx()
 	if !ok {
 		h.state = iteratorHelperCompleted
 		return _undefined, false

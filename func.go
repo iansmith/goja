@@ -790,10 +790,9 @@ func (c *nativeCallable) of(vm *vm, fn func(FunctionCall) Value) (func(FunctionC
 	}
 	if c.call == nil {
 		c.call = func(call FunctionCall) Value {
-			vm.pushNativeCtx()
-			ret := fn(call)
-			vm.popCtx()
-			return ret
+			vm.enterNative()
+			defer vm.leaveNative()
+			return fn(call)
 		}
 	}
 	return c.call, true
@@ -832,6 +831,11 @@ func (f *nativeFuncObject) vmCall(vm *vm, n int) {
 	}
 	vm.sp -= n + 1
 	vm.pc++
+}
+
+// assertCallable does not count the call, only what it calls is one.
+func (f *boundFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
+	return f.baseFuncObject.assertCallable()
 }
 
 func (f *boundFuncObject) hasInstance(v Value) bool {
@@ -1307,17 +1311,17 @@ func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Except
 	return res, resType, ex, false
 }
 
-// tryNested calls fn, which calls the delegated iterator, with a frame of its own on the call stack. The iterator can be
-// a generator which delegates too, and so on, without a call of a script function, and only the frames limit the depth.
+// tryNested calls fn, which calls the delegated iterator, and counts it as a call. The iterator can be
+// a generator which delegates too, and so on, without a call of a script function, and only the count limits the depth.
 // The generator is running meanwhile.
 func (g *generatorObject) tryNested(fn func()) *Exception {
 	vm, state := g.gen.vm, g.state
 	g.state = genStateExecuting
 	defer func() { g.state = state }() // also after an interrupt, which vm.try panics with
 	return vm.try(func() {
-		vm.pushNativeCtx()
+		vm.enterNative()
+		defer vm.leaveNative()
 		fn()
-		vm.popCtx()
 	})
 }
 
