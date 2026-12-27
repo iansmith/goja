@@ -3,6 +3,7 @@ package goja
 import (
 	"encoding/json"
 	"os"
+	"runtime/debug"
 	"testing"
 	"time"
 )
@@ -141,4 +142,28 @@ func TestStackOverflowInDelegatedGenerators(t *testing.T) {
 	if n := len(vm.vm.callStack); n != 0 {
 		t.Fatalf("%d frames left on the call stack", n)
 	}
+}
+
+// Delegating to one iterator after another in one call of next() must not need more and more of Go's stack.
+func TestManyDelegatesInOneNext(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(1 << 24))
+	const SCRIPT = `
+	const N = 50000;
+	function throwing() { throw new Error("iterator") }
+	function* g() {
+		let sum = 0;
+		for (let i = 0; i < N; i++) sum += yield* { [Symbol.iterator]() { return { next() { return { done: true, value: 1 } } } } };
+		for (let i = 0; i < N; i++) {
+			try { yield* { [Symbol.iterator]: throwing } } catch (e) { sum++ }
+			try { yield* { [Symbol.iterator]() { return { next: throwing } } } } catch (e) { sum++ }
+		}
+		yield sum;
+		return "end";
+	}
+	const it = g();
+	assert.sameValue(JSON.stringify(it.next()), JSON.stringify({ value: 3 * N, done: false }));
+	assert.sameValue(JSON.stringify(it.next()), JSON.stringify({ value: "end", done: true }));
+	assert.sameValue(JSON.stringify([...g()]), JSON.stringify([3 * N]));
+	`
+	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
