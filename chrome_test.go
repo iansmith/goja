@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"runtime/debug"
+	"strings"
 	"testing"
 	"time"
 )
@@ -256,4 +257,88 @@ func TestNativeRecursion(t *testing.T) {
 			t.Errorf("%s: afterwards %v, %v, %d frames", tc.script, res, err, len(vm.vm.callStack))
 		}
 	}
+}
+
+// Counting the calls of built-in functions is not seen from Go: not by a function that recovers from what one throws
+// without Runtime.Try, not in the call stack, and not in when the promise jobs run.
+func TestNativeCallsAreNotFrames(t *testing.T) {
+	t.Run("recover", func(t *testing.T) {
+		vm := New()
+		vm.Set("safe", func(c FunctionCall) (ret Value) {
+			defer func() {
+				if recover() != nil {
+					ret = vm.ToValue("recovered")
+				}
+			}()
+			return c.Argument(0).ToString()
+		})
+		for i := 0; i < 3; i++ {
+			res, err := vm.RunString(`(function () { let r = safe([Symbol()]); return r + "/after" })()`)
+			if err != nil || res.String() != "recovered/after" {
+				t.Fatalf("got %v, %v", res, err)
+			}
+		}
+		obj, err := vm.RunString(`[Symbol()]`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			defer func() { _ = recover() }()
+			_ = obj.String()
+		}()
+		if _, err := vm.RunString(`var n = 0; Promise.resolve().then(() => { n = 1 })`); err != nil {
+			t.Fatal(err)
+		}
+		if n := vm.Get("n"); n.ToInteger() != 1 {
+			t.Error("the promise job did not run")
+		}
+		if vm.vm.nativeDepth != 0 {
+			t.Errorf("nativeDepth is %d", vm.vm.nativeDepth)
+		}
+	})
+	t.Run("CaptureCallStack", func(t *testing.T) {
+		vm := New()
+		var names []string
+		vm.Set("capture", func(FunctionCall) Value {
+			for _, frame := range vm.CaptureCallStack(2, nil) {
+				names = append(names, frame.FuncName())
+			}
+			return _undefined
+		})
+		for _, script := range []string{
+			`function f() { return [1].map(capture) } f()`,
+			`function* g() { yield* { [Symbol.iterator]() { return { next: capture } } } } function f() { try { g().next() } catch (e) {} } f()`,
+		} {
+			if _, err := vm.RunString(script); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := strings.Join(names, " "); got != "map f next f" {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("jobs", func(t *testing.T) {
+		vm := New()
+		vm.Set("h", func(FunctionCall) Value {
+			if _, err := vm.RunString(`var log = []; Promise.resolve().then(() => log.push("job"))`); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = vm.RunString(`log.push("after")`)
+			return _undefined
+		})
+		h, _ := AssertFunction(vm.Get("h"))
+		if _, err := h(_undefined); err != nil {
+			t.Fatal(err)
+		}
+		if got := vm.Get("log").String(); got != "job,after" {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("bound", func(t *testing.T) {
+		vm := New()
+		vm.SetMaxCallStackSize(1000)
+		if _, err := vm.RunString(`let f = () => 1; for (let i = 0; i < 5000; i++) f = f.bind(); [1].map(f)`); err != nil {
+			t.Error(err)
+		}
+	})
 }
