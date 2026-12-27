@@ -1096,6 +1096,13 @@ func (p *proxyObject) className() string {
 	return classObject
 }
 
+func (p *proxyObject) hasInstance(v Value) bool {
+	if p.call == nil {
+		return p.baseObject.hasInstance(v)
+	}
+	return hasInstance(p.val, v)
+}
+
 func (p *proxyObject) typeOf() String {
 	if p.call == nil {
 		return stringObjectC

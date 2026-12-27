@@ -1219,6 +1219,33 @@ func (g *generatorObject) validate() {
 	}
 }
 
+// resume runs the generator on. If closing an iterator throws where the generator cannot catch it, or there is an
+// interrupt, resume panics, and the generator is completed.
+func (g *generatorObject) resume(v Value) (res Value, resType resultType, ex *Exception) {
+	returned := false
+	defer func() {
+		if !returned {
+			g.state = genStateCompleted
+		}
+	}()
+	res, resType, ex = g.gen.next(v)
+	returned = true
+	return
+}
+
+// resumeThrow is resume with an exception.
+func (g *generatorObject) resumeThrow(v interface{}) (res Value, resType resultType, ex *Exception) {
+	returned := false
+	defer func() {
+		if !returned {
+			g.state = genStateCompleted
+		}
+	}()
+	res, resType, ex = g.gen.nextThrow(v)
+	returned = true
+	return
+}
+
 func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Value {
 	res, resType, ex, yielded := g.runDelegates(res, resType, ex, func() (Value, bool) {
 		return g.nextDelegatedObject(_undefined)
@@ -1310,13 +1337,13 @@ func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Except
 		g.delegated = nil
 		g.state = genStateExecuting
 		if ex != nil {
-			res, resType, ex = g.gen.nextThrow(ex)
+			res, resType, ex = g.resumeThrow(ex)
 			continue
 		}
 		if resType != resultYieldDelegateRes {
 			res = nil
 		}
-		res, resType, ex = g.gen.next(res)
+		res, resType, ex = g.resume(res)
 	}
 	return res, resType, ex, false
 }
@@ -1350,7 +1377,7 @@ func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, 
 	if ex != nil {
 		g.delegated = nil
 		g.state = genStateExecuting
-		return g.step(g.gen.nextThrow(ex)), false
+		return g.step(g.resumeThrow(ex)), false
 	}
 	return
 }
@@ -1418,7 +1445,7 @@ func (g *generatorObject) nextUnread(v Value) generatorResult {
 		if ex != nil {
 			g.delegated = nil
 			g.state = genStateExecuting
-			return g.stepUnread(g.gen.nextThrow(ex))
+			return g.stepUnread(g.resumeThrow(ex))
 		}
 		if !res.done {
 			return res
@@ -1430,7 +1457,7 @@ func (g *generatorObject) nextUnread(v Value) generatorResult {
 		v = nil
 	}
 	g.state = genStateExecuting
-	return g.stepUnread(g.gen.next(v))
+	return g.stepUnread(g.resume(v))
 }
 
 func (g *generatorObject) next(v Value) Value {
@@ -1452,7 +1479,7 @@ func (g *generatorObject) next(v Value) Value {
 		v = nil
 	}
 	g.state = genStateExecuting
-	return g.step(g.gen.next(v))
+	return g.step(g.resume(v))
 }
 
 func (g *generatorObject) throw(v Value) Value {
@@ -1480,10 +1507,10 @@ func (g *generatorObject) throw(v Value) Value {
 			res = nil
 		}
 		g.state = genStateExecuting
-		return g.step(g.gen.next(res))
+		return g.step(g.resume(res))
 	}
 	g.state = genStateExecuting
-	return g.step(g.gen.nextThrow(v))
+	return g.step(g.resumeThrow(v))
 }
 
 func (g *generatorObject) _return(v Value) Value {

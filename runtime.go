@@ -3221,19 +3221,30 @@ func (r *Runtime) getHash() *maphash.Hash {
 
 // called when the top level function returns normally (i.e. control is passed outside the Runtime).
 func (r *Runtime) leave() {
+	if len(r.jobQueue) > 0 {
+		r.runJobs()
+	}
+	r.jobQueue = nil
+	r.vm.stack = nil
+}
+
+// checkInterrupted is for promise jobs, which can run, and add others, without code of the script that would notice.
+func (r *Runtime) checkInterrupted() {
+	if atomic.LoadUint32(&r.vm.interrupted) != 0 {
+		panic(r.vm.newInterruptedError())
+	}
+}
+
+func (r *Runtime) runJobs() {
 	var jobs []func()
 	for len(r.jobQueue) > 0 {
 		jobs, r.jobQueue = r.jobQueue, jobs[:0]
 		for _, job := range jobs {
-			// A job can add another without running code of the script, which would notice.
-			if atomic.LoadUint32(&r.vm.interrupted) != 0 {
-				panic(r.vm.newInterruptedError())
-			}
+			r.checkInterrupted()
 			job()
 		}
 	}
-	r.jobQueue = nil
-	r.vm.stack = nil
+	r.checkInterrupted()
 }
 
 // called when the top level function returns (i.e. control is passed outside the Runtime) but it was due to an interrupt
