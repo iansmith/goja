@@ -334,6 +334,41 @@ func TestNativeCallsAreNotFrames(t *testing.T) {
 			t.Errorf("got %q", got)
 		}
 	})
+	t.Run("jobs in yield*", func(t *testing.T) {
+		vm := New()
+		vm.Set("next", func(FunctionCall) Value {
+			callback, _ := AssertFunction(vm.Get("callback"))
+			if _, err := callback(_undefined); err != nil {
+				t.Fatal(err)
+			}
+			return vm.Get("result")
+		})
+		res, err := vm.RunString(`
+		var log = [], result = { done: false, value: 1 };
+		var g = (function* () { yield* { [Symbol.iterator]() { return { next } } } })();
+		function callback() {
+			if (log.length === 0) {
+				Promise.resolve().then(() => { try { log.push("job"); g.next() } catch (e) { log.push(e.message) } });
+			}
+			log.push("called");
+		}
+		g.next.bind(g)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step, _ := AssertFunction(res)
+		for i := 0; i < 2; i++ {
+			if _, err := step(_undefined); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := vm.Get("log").String(); got != "called,job,called,called" {
+			t.Errorf("got %q", got)
+		}
+		if len(vm.vm.callStack) != 0 {
+			t.Errorf("%d frames are left", len(vm.vm.callStack))
+		}
+	})
 	t.Run("bound", func(t *testing.T) {
 		vm := New()
 		vm.SetMaxCallStackSize(1000)
