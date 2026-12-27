@@ -222,3 +222,38 @@ func TestInterruptInDelegate(t *testing.T) {
 		t.Fatalf("got %v", v)
 	}
 }
+
+// Built-in functions that call each other, without a function of the script between them, meet the call stack limit
+// before Go's stack ends, which kills the process.
+func TestNativeRecursion(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(1 << 26))
+	for _, tc := range []struct{ script, want string }{
+		{`let it = { return: Iterator.prototype.map }; it.return()`, "TypeError"},
+		{`let it = { return: Iterator.prototype.take }; it.return()`, "RangeError"},
+		{`let it = { next: Iterator.prototype.toArray }; it.next()`, "RangeError"},
+		{`let it = [1].values(); for (let i = 0; i < 200000; i++) it = it.map(x => x); it.next()`, "RangeError"},
+		{`let it = [1].values(); for (let i = 0; i < 200000; i++) it = it.map(x => x); it.return()`, "RangeError"},
+		{`let a = []; a.join = Array.prototype.toString; a.toString()`, "RangeError"},
+		{`let o = { toString: Object.prototype.toLocaleString }; o.toLocaleString()`, "RangeError"},
+		{`let d = new Date(); d.toISOString = Date.prototype.toJSON; d.toJSON()`, "RangeError"},
+		{`let r = /a/; r.exec = RegExp.prototype.test; r.test("a")`, "RangeError"},
+		{`let p = { then: Promise.prototype.catch }; p.then()`, "RangeError"},
+		{`let o = {}; o.toString = String.bind(null, o); String(o)`, "RangeError"},
+		{`let o = {}; Object.defineProperty(o, "x", { get: Reflect.get.bind(null, o, "x") }); o.x`, "RangeError"},
+		{`let o = []; for (let i = 0; i < 200000; i++) o = [o]; String(o)`, "RangeError"},
+		{`let a = [1]; a[Symbol.iterator] = Array.from.bind(Array, a); Array.from(a)`, "RangeError"},
+	} {
+		vm := New()
+		vm.SetMaxCallStackSize(2000)
+		res, err := vm.RunString(`try { ` + tc.script + `; "nothing" } catch (e) { e.name }`)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.script, err)
+		}
+		if res.String() != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.script, res, tc.want)
+		}
+		if res, err := vm.RunString(`[1].map(String).join()`); err != nil || res.String() != "1" || len(vm.vm.callStack) != 0 {
+			t.Errorf("%s: afterwards %v, %v, %d frames", tc.script, res, err, len(vm.vm.callStack))
+		}
+	}
+}
