@@ -53,6 +53,9 @@ func (r *weakMapRefs) remove(keys *weakMapKeys) {
 		r.first = weakMapEntry{}
 	} else {
 		delete(r.more, keys)
+		if len(r.more) == 0 {
+			r.more = nil // a map does not shrink
+		}
 	}
 }
 

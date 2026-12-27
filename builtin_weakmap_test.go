@@ -330,7 +330,9 @@ func TestWeakMapRelease(t *testing.T) {
 		for _, key := range keys {
 			refs := key.getWeakMapRefs(false)
 			refs.Lock()
-			left += len(refs.more)
+			if refs.more != nil {
+				left++
+			}
 			if refs.first.keys != nil {
 				left++
 			}
