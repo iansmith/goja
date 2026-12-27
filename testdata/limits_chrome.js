@@ -2,7 +2,7 @@
 // expected log, in limits_chrome.json, is that of Chrome 159.
 function run(name, f) {
   var r;
-  try { r = f(); r = typeof r === "object" || typeof r === "function" ? typeof r : String(r) } catch (e) { r = e.name }
+  try { r = f(); r = Array.isArray(r) && r.length === 3 ? r.join() : typeof r === "object" || typeof r === "function" ? typeof r : String(r) } catch (e) { r = e.name }
   log(name + ": " + r);
 }
 function cycle() { var t = {}, p = new Proxy(t, {}); Object.setPrototypeOf(t, p); return p }
@@ -51,3 +51,7 @@ run("many proxies", function () { var p = {}; for (var i = 0; i < 1000; i++) p =
   run("bound " + n * 5 + " times", function () { return bound(bound(bound(bound(bound(function () { return 1 })))))() });
   run("bound " + n * 5 + " times, new", function () { return new (bound(bound(bound(bound(bound(function () { this.x = 1 }))))))().x });
 });
+var P = new Proxy(Map, {});
+run("instanceof a proxy", function () { return [new Map instanceof P, {} instanceof P, new P instanceof Map] });
+run("instanceof a proxy with a trap", function () { return new Map instanceof new Proxy(Object, { get: function (t, k) { return k === "prototype" ? Map.prototype : t[k] } }) });
+run("instanceof a proxy of no function", function () { return {} instanceof new Proxy({}, {}) });

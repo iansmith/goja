@@ -54,5 +54,8 @@
 "calls itself through 1000 binds: RangeError",
 "constructs itself through 1000 binds: RangeError",
 "bound 5000 times: 1",
-"bound 5000 times, new: 1"
+"bound 5000 times, new: 1",
+"instanceof a proxy: true,false,true",
+"instanceof a proxy with a trap: TypeError",
+"instanceof a proxy of no function: TypeError"
 ]

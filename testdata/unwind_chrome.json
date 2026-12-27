@@ -76,5 +76,8 @@
 "enters throw, two loops: {\"value\":3,\"done\":true} {\"done\":true} [inner,threw TypeError: Generator is already running]",
 "enters next, finally yields: {\"value\":6,\"done\":false} {\"value\":3,\"done\":true} [threw TypeError: Generator is already running,finally]",
 "enters return, finally yields: {\"value\":6,\"done\":false} {\"value\":3,\"done\":true} [threw TypeError: Generator is already running,finally]",
-"enters throw, finally yields: {\"value\":6,\"done\":false} {\"value\":3,\"done\":true} [threw TypeError: Generator is already running,finally]"
+"enters throw, finally yields: {\"value\":6,\"done\":false} {\"value\":3,\"done\":true} [threw TypeError: Generator is already running,finally]",
+"return in finally, next,next: {\"value\":1,\"done\":false} {\"value\":2,\"done\":false} threw R {\"done\":true}",
+"return in finally, return,next: {\"value\":1,\"done\":false} {\"value\":2,\"done\":false} threw R {\"done\":true}",
+"return in finally, throw,next: {\"value\":1,\"done\":false} {\"value\":2,\"done\":false} threw 6 {\"done\":true}"
 ]

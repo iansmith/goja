@@ -141,3 +141,24 @@ func TestArgumentConversionThrows(t *testing.T) {
 		t.Errorf("got %v", res)
 	}
 }
+
+// An interrupt during the last promise job, or in a generator, is that run's, and leaves no generator running.
+func TestInterruptAtTheEnd(t *testing.T) {
+	r := New()
+	r.Set("interrupt", func() { r.Interrupt("stop") })
+	for _, script := range []string{
+		`Promise.resolve().then(interrupt); 5`,
+		`var g = (function* () { interrupt(); yield 1 })(); g.next()`,
+	} {
+		var interrupted *InterruptedError
+		if _, err := r.RunString(script); !errors.As(err, &interrupted) {
+			t.Errorf("%s: got %v", script, err)
+		}
+		if v, err := r.RunString(`5`); err != nil || v.ToInteger() != 5 {
+			t.Errorf("%s: afterwards %v, %v", script, v, err)
+		}
+	}
+	if v, err := r.RunString(`JSON.stringify(g.next())`); err != nil || v.String() != `{"done":true}` {
+		t.Errorf("got %v, %v", v, err)
+	}
+}

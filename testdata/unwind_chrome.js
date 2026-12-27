@@ -44,3 +44,11 @@ for (var g in generators) ["next", "return", "throw"].forEach(function (method) 
   gen.next();
   log(["enters " + method, g].join(", ") + ": " + attempt(function () { return gen.return(3) }) + " " + attempt(function () { return gen.next() }) + " [" + reads + "]");
 });
+// return() waits in a finally block, and what goes on after it closes an iterator that throws.
+[["next", "next"], ["return", "next"], ["throw", "next"]].forEach(function (methods) {
+  reads = [];
+  var g = (function* () { try { throw 1 } catch (e) { for (var x of it(returns.throws)) { try { yield 1 } finally { yield 2 } } } })();
+  log("return in finally, " + methods + ": " + [attempt(function () { return g.next() }), attempt(function () { return g.return(5) })].concat(methods.map(function (m) {
+    return attempt(function () { return g[m](6) });
+  })).join(" "));
+});
