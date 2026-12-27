@@ -150,7 +150,12 @@ type wrappedFuncObject struct {
 type boundFuncObject struct {
 	nativeFuncObject
 	wrapped *Object
+	depth   int // how many bound functions there are between this one and one that is not
 }
+
+// countedBinds is one in how many bound functions of a chain is counted when the chain is called. A long chain is no
+// recursion, but each function of it uses Go's stack, and a function can call itself through a chain.
+const countedBinds = 64
 
 type generatorState uint8
 
@@ -837,7 +842,7 @@ func (f *nativeFuncObject) vmCall(vm *vm, n int) {
 	vm.pc++
 }
 
-// assertCallable does not count the call, only what it calls is one.
+// assertCallable does not count the call: what it calls is one, and see countedBinds.
 func (f *boundFuncObject) assertCallable() (func(FunctionCall) Value, bool) {
 	return f.baseFuncObject.assertCallable()
 }

@@ -153,6 +153,23 @@ func (r *Runtime) boundConstruct(f *Object, target func([]Value, *Object) *Objec
 	}
 }
 
+func (r *Runtime) countedBind(call func(FunctionCall) Value, construct func([]Value, *Object) *Object) (func(FunctionCall) Value, func([]Value, *Object) *Object) {
+	vm := r.vm
+	countedCall := func(fc FunctionCall) Value {
+		vm.enterNative()
+		defer vm.leaveNative()
+		return call(fc)
+	}
+	if construct == nil {
+		return countedCall, nil
+	}
+	return countedCall, func(args []Value, newTarget *Object) *Object {
+		vm.enterNative()
+		defer vm.leaveNative()
+		return construct(args, newTarget)
+	}
+}
+
 func (r *Runtime) functionproto_bind(call FunctionCall) Value {
 	obj := r.toObject(call.This)
 
@@ -195,11 +212,20 @@ lenNotInt:
 		nameStr = nameStr.Concat(s)
 	}
 
+	depth := 0
+	if bound, ok := obj.self.(*boundFuncObject); ok {
+		depth = bound.depth + 1
+		if depth%countedBinds == 0 {
+			fcall, construct = r.countedBind(fcall, construct)
+		}
+	}
+
 	v := &Object{runtime: r}
 	ff := r.newNativeFuncAndConstruct(v, r.boundCallable(fcall, call.Arguments), r.boundConstruct(v, construct, call.Arguments), nil, nameStr.string(), l)
 	bf := &boundFuncObject{
 		nativeFuncObject: *ff,
 		wrapped:          obj,
+		depth:            depth,
 	}
 	bf.prototype = obj.self.proto()
 	v.self = bf
