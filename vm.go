@@ -981,6 +981,8 @@ func (vm *vm) handleThrow(arg interface{}) *Exception {
 		vm.stash = tf.stash
 		vm.privEnv = tf.privEnv
 		_ = vm.restoreStacks(tf.iterLen, tf.refLen)
+		// Closing an iterator runs code of the script, for which tryStack can have grown and moved.
+		tf = &vm.tryStack[len(vm.tryStack)-1]
 
 		if tf.catchPos == tryPanicMarker {
 			break

@@ -1043,6 +1043,7 @@ func (g *generator) enterNextFinallyFrame() (canContinue bool) {
 			vm.throw(ex)
 			return true
 		}
+		tf = &vm.tryStack[len(vm.tryStack)-1] // tryStack can have moved
 		if tf.finallyPos >= 0 {
 			vm.sp = int(tf.sp)
 			vm.stash = tf.stash
@@ -1515,10 +1516,14 @@ func (g *generatorObject) _return(v Value) Value {
 	// Deferred before enterNextFinallyFrame() and restoreStacks(): both may close iterators, i.e. run JS that can
 	// be interrupted.
 	defer g.gen.leaveNext(ctx)
+	defer func() {
+		if g.state == genStateExecuting { // closing an iterator threw, or was interrupted
+			g.state = genStateCompleted
+		}
+	}()
 	canContinue := g.gen.enterNextFinallyFrame()
 	if !canContinue {
 		vm := g.gen.vm
-		g.state = genStateCompleted
 
 		ex := vm.restoreStacks(g.gen.iterStackLen, g.gen.refStackLen)
 
@@ -1526,6 +1531,7 @@ func (g *generatorObject) _return(v Value) Value {
 			panic(ex)
 		}
 
+		g.state = genStateCompleted
 		vm.sp = vm.sb - 1
 
 		return g.val.runtime.createIterResultObject(v, true)
