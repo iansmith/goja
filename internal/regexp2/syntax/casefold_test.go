@@ -7,6 +7,18 @@ import (
 	"unicode"
 )
 
+func TestFoldingRunes(t *testing.T) {
+	var want []rune
+	for ch := rune(0); ch <= unicode.MaxRune; ch++ {
+		if unicode.SimpleFold(ch) != ch {
+			want = append(want, ch)
+		}
+	}
+	if got := foldingRunes(); !slices.Equal(got, want) {
+		t.Errorf("got %d characters, want %d", len(got), len(want))
+	}
+}
+
 // addCaseEquivalences adds what looking at every character of the set does.
 func TestAddCaseEquivalences(t *testing.T) {
 	everyOne := func(c *CharSet, options RegexOptions) {

@@ -278,11 +278,13 @@ func (w *writer) emitFragment(nodetype NodeType, node *RegexNode, curIndex int) 
 	case NtConcatenate | BeforeChild, NtConcatenate | AfterChild, NtEmpty:
 
 	case NtResetCapture:
-		slot := w.mapCapnum(node.M)
-		if w.quickCaptureSlots != nil && !w.quickCaptureSlots[slot] {
-			break
+		// The slots from M to N.
+		for capnum := node.M; capnum <= node.N; capnum++ {
+			slot := w.mapCapnum(capnum)
+			if w.quickCaptureSlots == nil || w.quickCaptureSlots[slot] {
+				w.emit1(ResetCapture, slot)
+			}
 		}
-		w.emit1(ResetCapture, slot)
 
 	case NtAlternate | BeforeChild:
 		if sets, leaders, _, ok := w.getDispatchCandidates(node); ok {

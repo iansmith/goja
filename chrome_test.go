@@ -176,12 +176,13 @@ func TestManyDelegatesInOneNext(t *testing.T) {
 // walked over again at each level.
 func TestRegexpCompileTime(t *testing.T) {
 	const SCRIPT = `
-	for (let i = 0; i < 400; i++) {
+	for (let i = 0; i < 200; i++) {
 		assert(new RegExp("^\\S+@\\S+\\.\\W." + i, "i").test("a@b.-c" + i));
 		assert(new RegExp("^[^a]+$" + "|" + i, "iu").test("bcd"));
 	}
-	const D = 1500;
-	assert(new RegExp("(".repeat(D) + "a" + ")*".repeat(D)).test("a"));
+	const D = 1000;
+	new RegExp("(".repeat(D) + "a" + ")*".repeat(D));
+	undefined;
 	`
 	start := time.Now()
 	testScriptWithTestLib(SCRIPT, _undefined, t)

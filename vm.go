@@ -5533,15 +5533,34 @@ func (iterGetNextOrUndef) exec(vm *vm) {
 		var ex *Exception
 		value, ex = iter.step()
 		if ex != nil {
-			l := len(vm.iterStack) - 1
-			vm.iterStack[l] = iterStackItem{}
-			vm.iterStack = vm.iterStack[:l]
-			vm.throw(ex.val)
+			vm.throwFromIter(ex)
 			return
 		}
 	}
 	vm.push(nilSafe(value))
 	vm.pc++
+}
+
+// iterSkipNext is for an elision in an array pattern.
+type iterSkipNext struct{}
+
+func (iterSkipNext) exec(vm *vm) {
+	iter := vm.iterStack[len(vm.iterStack)-1].iter
+	if iter.iterator != nil {
+		if ex := iter.skip(); ex != nil {
+			vm.throwFromIter(ex)
+			return
+		}
+	}
+	vm.pc++
+}
+
+// throwFromIter throws what the iterator at the top of the stack threw, which therefore does not get closed.
+func (vm *vm) throwFromIter(ex *Exception) {
+	l := len(vm.iterStack) - 1
+	vm.iterStack[l] = iterStackItem{}
+	vm.iterStack = vm.iterStack[:l]
+	vm.throw(ex.val)
 }
 
 type copyStash struct{}

@@ -98,6 +98,7 @@ const (
 	ErrMalformedSlashP            = "malformed \\p{X} character escape"
 	ErrIncompleteSlashP           = "incomplete \\p{X} character escape"
 	ErrUnknownSlashP              = "unknown unicode category, script, or property '%v'"
+	ErrLoneBracket                = "%v must be escaped"
 	ErrUnrecognizedEscape         = "unrecognized escape sequence \\%v"
 	ErrMissingControl             = "missing control character"
 	ErrUnrecognizedControl        = "unrecognized control character"
@@ -127,7 +128,14 @@ type parser struct {
 
 	currentPos int
 
-	autocap  int
+	autocap int
+
+	// openCaptures is autocap where each open group began. closedGroup is the
+	// group that closed last, and closedGroupCapture autocap where it began.
+	openCaptures       []int
+	closedGroup        *RegexNode
+	closedGroupCapture int
+
 	capcount int
 	captop   int
 	capsize  int
@@ -282,23 +290,13 @@ func (p *parser) namedReference(name string) *RegexNode {
 // a dedicated reset instruction with backtracking restore.
 // https://tc39.es/ecma262/2025/multipage/text-processing.html#sec-repeatmatcher
 func (p *parser) resetQuantifiedCaptures(atom *RegexNode) *RegexNode {
-	var slots []int
-	stack := []*RegexNode{atom}
-	for len(stack) > 0 {
-		node := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if node.T == NtCapture && node.M > 0 {
-			slots = append(slots, node.M)
-		}
-		stack = append(stack, node.Children...)
-	}
-	if len(slots) == 0 {
+	// ECMAScript numbers its groups in the order they open, so those in the
+	// group that closed last are the ones from where it opened to here.
+	if atom != p.closedGroup || p.closedGroupCapture == p.autocap {
 		return atom
 	}
 	sequence := newRegexNode(NtConcatenate, atom.Options)
-	for _, slot := range slots {
-		sequence.addChild(newRegexNodeM(NtResetCapture, atom.Options, slot))
-	}
+	sequence.addChild(newRegexNodeMN(NtResetCapture, atom.Options, p.closedGroupCapture, p.autocap-1))
 	sequence.addChild(atom)
 	return sequence
 }
@@ -655,6 +653,8 @@ func (p *parser) reset(topopts RegexOptions) {
 
 	p.options = topopts
 	p.stack = nil
+	p.openCaptures = p.openCaptures[:0]
+	p.closedGroup = nil
 }
 
 func (p *parser) scanRegex() (*RegexNode, error) {
@@ -693,6 +693,9 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 				ch = p.rightChar(0)
 				if isSpecial(ch) && (ch != '{' || p.isTrueQuantifier()) {
 					break
+				}
+				if (ch == '{' || ch == '}' || ch == ']') && p.useOptionE() && p.useOptionU() {
+					return nil, p.getErr(ErrLoneBracket, string(ch))
 				}
 				p.moveRight(1)
 			}
@@ -755,6 +758,7 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 
 			p.pushOptions()
 
+			firstCapture := p.autocap
 			if grouper, err := p.scanGroupOpen(); err != nil {
 				return nil, err
 			} else if grouper == nil {
@@ -772,6 +776,7 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 					nextGroup++
 					path = append(path, captureAlternative{group: nextGroup})
 				}
+				p.openCaptures = append(p.openCaptures, firstCapture)
 				p.pushGroup()
 				p.startGroup(grouper)
 			}
@@ -796,6 +801,9 @@ func (p *parser) scanRegex() (*RegexNode, error) {
 			if err := p.popGroup(); err != nil {
 				return nil, err
 			}
+			last := len(p.openCaptures) - 1
+			p.closedGroup, p.closedGroupCapture = p.unit, p.openCaptures[last]
+			p.openCaptures = p.openCaptures[:last]
 			p.popOptions()
 			if p.duplicateNames {
 				path = path[:len(path)-1]
@@ -1506,7 +1514,7 @@ func (p *parser) scanBackslash(scanOnly bool) (*RegexNode, error) {
 		return newRegexNode(NtGrapheme, p.options), nil
 
 	case 'A', 'G', 'Z', 'z':
-		if p.useOptionE() && !p.useOptionU() {
+		if p.useOptionE() {
 			return p.scanBasicBackslash(scanOnly)
 		}
 		p.moveRight(1)
@@ -1723,7 +1731,7 @@ func (p *parser) scanBasicBackslash(scanOnly bool) (*RegexNode, error) {
 		if p.isCaptureSlot(capnum) {
 			return newRegexNodeM(NtRef, p.options, capnum), nil
 		}
-		if capnum <= 9 && !p.useOptionE() {
+		if capnum <= 9 && !p.useOptionE() || p.useOptionE() && p.useOptionU() {
 			return nil, p.getErr(ErrUndefinedBackRef, capnum)
 		}
 
@@ -2286,6 +2294,10 @@ func (p *parser) scanCharEscape(inClass bool) (r rune, err error) {
 	ch := p.moveRightGetChar()
 
 	if ch >= '0' && ch <= '7' {
+		if p.useOptionE() && p.useOptionU() && (ch != '0' || p.charsRight() > 0 && p.rightChar(0) >= '0' && p.rightChar(0) <= '9') {
+			// Unicode mode has \0 and no octal escapes.
+			return 0, p.getErr(ErrUnrecognizedEscape, string(ch))
+		}
 		p.moveLeft()
 		return p.scanOctal(), nil
 	}
@@ -2327,15 +2339,15 @@ func (p *parser) scanCharEscape(inClass bool) (r rune, err error) {
 			}
 		}
 	case 'a':
-		if p.useOptionE() && !p.useOptionU() {
-			return ch, nil
+		if p.useOptionE() {
+			return p.scanIdentityEscape(ch, inClass)
 		}
 		return '\u0007', nil
 	case 'b':
 		return '\b', nil
 	case 'e':
-		if p.useOptionE() && !p.useOptionU() {
-			return ch, nil
+		if p.useOptionE() {
+			return p.scanIdentityEscape(ch, inClass)
 		}
 		return '\u001B', nil
 	case 'f':
@@ -2360,6 +2372,9 @@ func (p *parser) scanCharEscape(inClass bool) (r rune, err error) {
 		if !p.useOptionE() && !p.useRE2() && IsWordChar(ch) {
 			return 0, p.getErr(ErrUnrecognizedEscape, string(ch))
 		}
+		if p.useOptionE() {
+			return p.scanIdentityEscape(ch, inClass)
+		}
 		return ch, nil
 	}
 	// Annex B's fallback to a literal character applies only without the
@@ -2369,6 +2384,16 @@ func (p *parser) scanCharEscape(inClass bool) (r rune, err error) {
 		return ch, nil
 	}
 	return
+}
+
+// scanIdentityEscape returns ch, which was escaped and has no other meaning. In
+// Unicode mode only the characters of the syntax can be escaped.
+// https://tc39.es/ecma262/#prod-IdentityEscape
+func (p *parser) scanIdentityEscape(ch rune, inClass bool) (rune, error) {
+	if p.useOptionU() && !strings.ContainsRune(`^$\.*+?()[]{}|/`, ch) && !(inClass && ch == '-') {
+		return 0, p.getErr(ErrUnrecognizedEscape, string(ch))
+	}
+	return ch, nil
 }
 
 // scanECMAControl implements Annex B's control escapes.

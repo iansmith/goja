@@ -107,11 +107,15 @@ func (r *Runtime) newIteratorHelper(underlying *iteratorRecord, step func() (Val
 func (r *Runtime) getIteratorDirect(obj *Object) *iteratorRecord {
 	var next func(FunctionCall) Value
 	var nextRes func(Value) (Value, bool)
+	var gen *generatorObject
 	if nextObj, ok := obj.self.getStr("next", nil).(*Object); ok {
 		if call, ok := nextObj.self.assertCallable(); ok {
 			next = call
 			if nf, ok := nextObj.self.(*iteratorNextFunction); ok {
 				nextRes = nf.getNextResult(obj)
+				if nextRes != nil {
+					gen, _ = obj.self.(*generatorObject)
+				}
 			}
 		}
 	}
@@ -119,6 +123,7 @@ func (r *Runtime) getIteratorDirect(obj *Object) *iteratorRecord {
 		iterator: obj,
 		next:     next,
 		nextRes:  nextRes,
+		gen:      gen,
 	}
 }
 
@@ -156,6 +161,13 @@ func (ir *iteratorRecord) stepDone() bool {
 	r := ir.iterator.runtime
 	if ir.next == nil {
 		panic(r.NewTypeError("iterator.next is missing or not a function"))
+	}
+	if ir.gen != nil {
+		res := ir.gen.nextUnread(_undefined)
+		if res.obj != nil {
+			return iteratorComplete(res.obj)
+		}
+		return res.done
 	}
 	if ir.nextRes != nil {
 		_, ok := ir.nextRes(_undefined)
@@ -294,7 +306,7 @@ func (r *Runtime) iteratorProto_drop(call FunctionCall) Value {
 			if !math.IsInf(remaining, 1) {
 				remaining--
 			}
-			if _, valid := iterated.stepValue(); !valid {
+			if iterated.stepDone() {
 				return nil, false
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -786,20 +787,43 @@ func (c *CharSet) addCaseEquivalences(options RegexOptions) {
 	if c.anything {
 		return
 	}
+	folding := foldingRunes()
 	rangeCount := len(c.ranges)
 	for i := 0; i < rangeCount; i++ {
 		r := c.ranges[i]
 		// For a single range that's in the set, adds any additional ranges
 		// necessary to ensure that lowercase equivalents are also included.
-		for i := r.First; i <= r.Last; i++ {
-			equiv := tryFindCaseEquivalences(i, options)
-			for _, eq := range equiv {
-				c.ranges = append(c.ranges, SingleRange{First: eq, Last: eq})
+		first, _ := slices.BinarySearch(folding, r.First)
+		for _, ch := range folding[first:] {
+			if ch > r.Last {
+				break
+			}
+			for _, eq := range tryFindCaseEquivalences(ch, options) {
+				if eq < r.First || eq > r.Last {
+					c.ranges = append(c.ranges, SingleRange{First: eq, Last: eq})
+				}
 			}
 		}
 	}
 	c.canonicalize()
 }
+
+// foldingRunes is, in order, the few thousand characters that have a case
+// equivalence, so that a set of nearly all characters does not go through a
+// million. They are in unicode.CaseRanges, or are an equivalent of one there (as
+// U+00DF, which has no upper case of one character, is of U+1E9E).
+var foldingRunes = sync.OnceValue(func() []rune {
+	var runes []rune
+	for _, r := range unicode.CaseRanges {
+		for ch := rune(r.Lo); ch <= rune(r.Hi); ch++ {
+			for eq := unicode.SimpleFold(ch); eq != ch; eq = unicode.SimpleFold(eq) {
+				runes = append(runes, ch, eq)
+			}
+		}
+	}
+	slices.Sort(runes)
+	return slices.Compact(runes)
+})
 
 // Performs a fast lookup which determines if a character is involved in case conversion, as well as
 // returns the OTHER characters that should be considered equivalent in case it does participate in case conversion.

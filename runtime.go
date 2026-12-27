@@ -2928,6 +2928,7 @@ type iteratorRecord struct {
 	iterator *Object
 	next     func(FunctionCall) Value
 	nextRes  func(Value) (Value, bool)
+	gen      *generatorObject // set if nextRes is the nextResult() of a generator
 }
 
 func (r *Runtime) wrapIterSeq(nextFunc reflect.Value) (func(Value) (Value, bool), func()) {
@@ -3142,6 +3143,15 @@ func (ir *iteratorRecord) step() (value Value, ex *Exception) {
 	return
 }
 
+// skip is step without reading the value.
+func (ir *iteratorRecord) skip() *Exception {
+	return ir.iterator.runtime.vm.try(func() {
+		if ir.stepDone() {
+			ir.close()
+		}
+	})
+}
+
 func (ir *iteratorRecord) returnIter() {
 	if ir.iterator == nil {
 		return
@@ -3153,12 +3163,14 @@ func (ir *iteratorRecord) returnIter() {
 	ir.iterator = nil
 	ir.next = nil
 	ir.nextRes = nil
+	ir.gen = nil
 }
 
 func (ir *iteratorRecord) close() {
 	ir.iterator = nil
 	ir.next = nil
 	ir.nextRes = nil
+	ir.gen = nil
 }
 
 // ForOf is a Go equivalent of for-of loop. The function panics if an exception is thrown at any point

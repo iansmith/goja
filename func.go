@@ -1176,7 +1176,7 @@ func (g *generatorObject) init(vmCall func(*vm, int), nArgs int) {
 
 func (g *generatorObject) validate() {
 	if g.state == genStateExecuting {
-		panic(g.val.runtime.NewTypeError("Illegal generator state"))
+		panic(g.val.runtime.NewTypeError("Generator is already running"))
 	}
 }
 
@@ -1207,12 +1207,23 @@ func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Val
 	}
 }
 
-func (g *generatorObject) stepResult(res Value, resType resultType, ex *Exception) (Value, bool) {
+// generatorResult is the result of next() of a generator, without the iterator result object that a script gets. If obj is
+// not nil it is the one that the iterator the generator delegates to returned. yield* passes that on as it is, after it
+// has read that it is not done, so the consumer has to read "done" of it again, and then "value".
+type generatorResult struct {
+	value Value
+	done  bool
+	obj   *Object
+}
+
+func (g *generatorObject) stepUnread(res Value, resType resultType, ex *Exception) generatorResult {
+	var delegated generatorResult
 	res, resType, ex, yielded := g.runDelegates(res, resType, ex, func() (Value, bool) {
-		return g.nextDelegated(_undefined)
+		delegated = g.nextDelegated(_undefined)
+		return delegated.value, delegated.done
 	})
 	if yielded {
-		return res, true
+		return delegated
 	}
 	if ex != nil {
 		g.delegated = nil
@@ -1222,13 +1233,13 @@ func (g *generatorObject) stepResult(res Value, resType resultType, ex *Exceptio
 	switch resType {
 	case resultYield:
 		g.state = genStateSuspendedYield
-		return res, true
+		return generatorResult{value: res}
 	case resultYieldRes:
 		g.state = genStateSuspendedYieldRes
-		return res, true
+		return generatorResult{value: res}
 	case resultNormal:
 		g.state = genStateCompleted
-		return res, false
+		return generatorResult{value: res, done: true}
 	default:
 		panic(g.val.runtime.NewTypeError("Runtime bug: unexpected result type: %v", resType))
 	}
@@ -1273,14 +1284,18 @@ func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Except
 
 // tryNested calls fn, which calls the delegated iterator, with a frame of its own on the call stack. The iterator can be
 // a generator which delegates too, and so on, without a call of a script function, and only the frames limit the depth.
+// The generator is running meanwhile.
 func (g *generatorObject) tryNested(fn func()) *Exception {
-	vm := g.gen.vm
-	return vm.try(func() {
+	vm, state := g.gen.vm, g.state
+	g.state = genStateExecuting
+	ex := vm.try(func() {
 		vm.pushCtx()
 		vm.prg, vm.sb = nil, -1
 		fn()
 		vm.popCtx()
 	})
+	g.state = state
+	return ex
 }
 
 func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, done bool) {
@@ -1304,46 +1319,65 @@ func (g *generatorObject) callDelegated(method func(FunctionCall) Value, v Value
 	return res, false
 }
 
-// nextDelegated calls next() of the delegated iterator, and returns the value rather than the result object.
-func (g *generatorObject) nextDelegated(v Value) (value Value, done bool) {
-	if g.delegated.nextRes != nil {
-		value, valid := g.delegated.nextRes(v)
-		return value, !valid
+// nextDelegated calls next() of the delegated iterator, and reads "done" of the result object if there is one.
+func (g *generatorObject) nextDelegated(v Value) generatorResult {
+	var obj *Object
+	if d := g.delegated; d.gen != nil {
+		res := d.gen.nextUnread(v)
+		if res.obj == nil {
+			return res
+		}
+		obj = res.obj
+	} else if d.nextRes != nil {
+		value, valid := d.nextRes(v)
+		return generatorResult{value: value, done: !valid}
+	} else {
+		obj = g.val.runtime.toObject(d.next(FunctionCall{This: d.iterator, Arguments: []Value{nilSafe(v)}}))
 	}
-	res := g.val.runtime.toObject(g.delegated.next(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
-	done = iteratorComplete(res)
-	return iteratorValue(res), done
+	if iteratorComplete(obj) {
+		return generatorResult{value: iteratorValue(obj), done: true}
+	}
+	return generatorResult{obj: obj}
 }
 
+// nextResult is next() as iteratorRecord.nextRes, with what its consumer reads of the result.
 func (g *generatorObject) nextResult(v Value) (Value, bool) {
+	res := g.nextUnread(v)
+	if res.obj != nil {
+		if iteratorComplete(res.obj) {
+			return _undefined, false
+		}
+		return iteratorValue(res.obj), true
+	}
+	return res.value, !res.done
+}
+
+func (g *generatorObject) nextUnread(v Value) generatorResult {
 	g.validate()
 	if g.state == genStateCompleted {
-		return _undefined, false
+		return generatorResult{value: _undefined, done: true}
 	}
 	if g.delegated != nil {
-		var value Value
-		var done bool
+		var res generatorResult
 		ex := g.tryNested(func() {
-			value, done = g.nextDelegated(v)
+			res = g.nextDelegated(v)
 		})
 		if ex != nil {
 			g.delegated = nil
 			g.state = genStateExecuting
-			return g.stepResult(g.gen.nextThrow(ex))
+			return g.stepUnread(g.gen.nextThrow(ex))
 		}
-
-		if !done {
-			return value, true
-		} else {
-			g.delegated = nil
-			v = value
+		if !res.done {
+			return res
 		}
+		g.delegated = nil
+		v = res.value
 	}
 	if g.state != genStateSuspendedYieldRes {
 		v = nil
 	}
 	g.state = genStateExecuting
-	return g.stepResult(g.gen.next(v))
+	return g.stepUnread(g.gen.next(v))
 }
 
 func (g *generatorObject) next(v Value) Value {
