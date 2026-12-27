@@ -1182,7 +1182,7 @@ func (g *generatorObject) validate() {
 
 func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Value {
 	res, resType, ex, yielded := g.runDelegates(res, resType, ex, func() (Value, bool) {
-		return g.callDelegated(g.delegated.next, _undefined)
+		return g.nextDelegatedObject(_undefined)
 	})
 	if yielded {
 		return res
@@ -1310,7 +1310,15 @@ func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, 
 }
 
 func (g *generatorObject) callDelegated(method func(FunctionCall) Value, v Value) (Value, bool) {
-	res := g.val.runtime.toObject(method(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
+	return g.delegatedResult(method(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
+}
+
+func (g *generatorObject) nextDelegatedObject(v Value) (Value, bool) {
+	return g.delegatedResult(g.delegated.callNext(nilSafe(v)))
+}
+
+func (g *generatorObject) delegatedResult(v Value) (Value, bool) {
+	res := g.val.runtime.toObject(v)
 	if iteratorComplete(res) {
 		g.delegated = nil
 		return iteratorValue(res), true
@@ -1331,7 +1339,7 @@ func (g *generatorObject) nextDelegated(v Value) generatorResult {
 		value, valid := d.nextRes(v)
 		return generatorResult{value: value, done: !valid}
 	} else {
-		obj = g.val.runtime.toObject(d.next(FunctionCall{This: d.iterator, Arguments: []Value{nilSafe(v)}}))
+		obj = g.val.runtime.toObject(d.callNext(nilSafe(v)))
 	}
 	if iteratorComplete(obj) {
 		return generatorResult{value: iteratorValue(obj), done: true}
@@ -1386,7 +1394,7 @@ func (g *generatorObject) next(v Value) Value {
 	}
 	if g.delegated != nil {
 		res, done := g.tryCallDelegated(func() (Value, bool) {
-			return g.callDelegated(g.delegated.next, v)
+			return g.nextDelegatedObject(v)
 		})
 		if !done {
 			return res

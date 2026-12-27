@@ -5438,11 +5438,8 @@ var asyncIterNext _asyncIterNext
 
 func (_asyncIterNext) exec(vm *vm) {
 	iter := vm.iterStack[len(vm.iterStack)-1].aiter
-	if iter.next == nil {
-		panic(vm.r.NewTypeError("iterator.next is not a function"))
-	}
 	vm.stack.expand(vm.sp + 1)
-	vm.stack[vm.sp] = iter.next(FunctionCall{This: iter.iterator})
+	vm.stack[vm.sp] = iter.callNext()
 	vm.sp++
 	// await
 	vm.stack[vm.sp] = await

@@ -3077,10 +3077,7 @@ func (r *Runtime) createAsyncFromSyncIterator(syncIter *iteratorRecord) *iterato
 	next := func(FunctionCall) Value {
 		pcap := r.newPromiseCapability(r.getPromise())
 		pcap.try(func() {
-			if syncIter.next == nil {
-				panic(r.NewTypeError("iterator.next is not a function"))
-			}
-			continuation(r.toObject(syncIter.next(FunctionCall{This: syncIter.iterator})), pcap, true)
+			continuation(r.toObject(syncIter.callNext()), pcap, true)
 		})
 		return pcap.promise
 	}
@@ -3109,11 +3106,7 @@ func iteratorValue(iterResult *Object) Value {
 }
 
 func (ir *iteratorRecord) iterate(step func(Value)) {
-	r := ir.iterator.runtime
 	for {
-		if ir.next == nil {
-			panic(r.NewTypeError("iterator.next is missing or not a function"))
-		}
 		value, valid := ir.stepValue()
 		if !valid {
 			break

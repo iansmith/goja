@@ -2309,7 +2309,7 @@ func (p *parser) scanCharEscape(inClass bool) (r rune, err error) {
 		// support for \x{HEX} syntax from Perl and PCRE
 		if p.charsRight() > 0 && p.rightChar(0) == '{' {
 			if p.useOptionE() {
-				return ch, nil
+				return p.scanIdentityEscape(ch, inClass)
 			}
 			p.moveRight(1)
 			return p.scanHexUntilBrace()

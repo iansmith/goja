@@ -140,16 +140,25 @@ func (r *Runtime) getIteratorFlattenable(obj Value, iterateStrings bool) *iterat
 	return r.getIteratorDirect(r.toObject(iter))
 }
 
+// callNext calls next() of the iterator with the arguments, and throws a TypeError if there is none.
+func (ir *iteratorRecord) callNext(args ...Value) Value {
+	ir.checkNext()
+	return ir.next(FunctionCall{This: ir.iterator, Arguments: args})
+}
+
+func (ir *iteratorRecord) checkNext() {
+	if ir.next == nil {
+		panic(ir.iterator.runtime.NewTypeError("iterator.next is missing or not a function"))
+	}
+}
+
 // stepValue implements IteratorStepValue. It returns false if the iterator is exhausted.
 func (ir *iteratorRecord) stepValue() (Value, bool) {
-	r := ir.iterator.runtime
-	if ir.next == nil {
-		panic(r.NewTypeError("iterator.next is missing or not a function"))
-	}
+	ir.checkNext()
 	if ir.nextRes != nil {
 		return ir.nextRes(_undefined)
 	}
-	res := r.toObject(ir.next(FunctionCall{This: ir.iterator}))
+	res := ir.iterator.runtime.toObject(ir.callNext())
 	if iteratorComplete(res) {
 		return nil, false
 	}
@@ -158,10 +167,7 @@ func (ir *iteratorRecord) stepValue() (Value, bool) {
 
 // stepDone implements IteratorStep. Unlike stepValue it does not read the value of the result.
 func (ir *iteratorRecord) stepDone() bool {
-	r := ir.iterator.runtime
-	if ir.next == nil {
-		panic(r.NewTypeError("iterator.next is missing or not a function"))
-	}
+	ir.checkNext()
 	if ir.gen != nil {
 		res := ir.gen.nextUnread(_undefined)
 		if res.obj != nil {
@@ -173,7 +179,7 @@ func (ir *iteratorRecord) stepDone() bool {
 		_, ok := ir.nextRes(_undefined)
 		return !ok
 	}
-	return iteratorComplete(r.toObject(ir.next(FunctionCall{This: ir.iterator})))
+	return iteratorComplete(ir.iterator.runtime.toObject(ir.callNext()))
 }
 
 // closeIterators implements IteratorCloseAll. The iterators are closed in reverse order, nil entries are skipped.
@@ -461,10 +467,7 @@ func (r *Runtime) iteratorHelperProto_return(call FunctionCall) Value {
 func (r *Runtime) wrapForValidIteratorProto_next(call FunctionCall) Value {
 	if obj, ok := call.This.(*Object); ok {
 		if w, ok := obj.self.(*wrapForValidIteratorObject); ok {
-			if w.iterated.next == nil {
-				panic(r.NewTypeError("iterator.next is missing or not a function"))
-			}
-			return w.iterated.next(FunctionCall{This: w.iterated.iterator})
+			return w.iterated.callNext()
 		}
 	}
 	panic(r.NewTypeError("Method %%WrapForValidIteratorPrototype%%.next called on incompatible receiver"))
