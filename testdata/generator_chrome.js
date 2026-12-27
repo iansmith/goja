@@ -54,3 +54,21 @@ function reenter(name) {
 ["next", "return", "throw"].forEach(reenter);
 var self = (function* () { yield* self })();
 try { self.next(); log("itself") } catch (e) { log("itself: " + e) }
+// An iterator without a next() that can be called. The messages differ.
+var broken = {
+  "no next": function () { return {} },
+  "next is 1": function () { return { next: 1 } },
+  "no next, with return": function () { return { return() { log("return"); return {} } } },
+};
+for (var b in broken) ["next", "return", "throw"].forEach(function (m) {
+  function* delegate() { try { yield* { [Symbol.iterator]: broken[b] } } catch (e) { log("caught " + e.name); yield "after" } }
+  var started = (function* () { yield 1; yield* delegate() })();
+  started.next();
+  [delegate(), started].forEach(function (g) {
+    for (var name of [m, "next", "next"]) {
+      try { log(b + ", " + name + ": " + JSON.stringify(g[name]())) } catch (e) { log(b + ", " + name + ": threw " + (e && e.name)) }
+    }
+  });
+  try { log(b + ", spread: " + JSON.stringify([...delegate()])) } catch (e) { log(b + ", spread: threw " + e.name) }
+  try { [...(function* () { yield* { [Symbol.iterator]: broken[b] } })()] } catch (e) { log(b + ", spread: threw " + e.name) }
+});
