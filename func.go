@@ -1321,7 +1321,15 @@ func (g *generatorObject) tryNested(fn func()) *Exception {
 	return vm.try(func() {
 		vm.enterNative()
 		defer vm.leaveNative()
+		if len(vm.callStack) > 0 {
+			fn()
+			return
+		}
+		// Go called the generator. The promise jobs run when the outermost call ends, which is not one that fn makes.
+		vm.pushCtx()
+		vm.prg, vm.sb = nil, -1
 		fn()
+		vm.popCtx()
 	})
 }
 
