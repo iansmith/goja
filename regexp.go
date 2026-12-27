@@ -5,7 +5,7 @@ import (
 	"io"
 	"sort"
 
-	"github.com/dlclark/regexp2/v2"
+	"github.com/dop251/goja/internal/regexp2"
 	"github.com/dop251/goja/unistring"
 )
 
