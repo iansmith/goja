@@ -518,6 +518,11 @@ func (p *parser) countCaptures() error {
 			}
 
 		case '(':
+			if p.useOptionE() && p.charsRight() > 0 && p.rightChar(0) == '?' {
+				if err := p.checkECMAGroup(); err != nil {
+					return err
+				}
+			}
 			if p.charsRight() >= 2 && p.rightChar(1) == '#' && p.rightChar(0) == '?' {
 				p.moveLeft()
 				_ = p.scanBlank()
@@ -605,6 +610,38 @@ func (p *parser) countCaptures() error {
 
 	p.assignNameSlots()
 	return nil
+}
+
+// checkECMAGroup returns an error if the group after whose parenthesis p is, and which starts with a question mark, is
+// not one of ECMAScript. The name of a named group is checked later.
+func (p *parser) checkECMAGroup() error {
+	seen := ""
+	off := false
+	for i := 1; i < p.charsRight(); i++ {
+		switch ch := p.rightChar(i); ch {
+		case '=', '!', '<':
+			if i == 1 {
+				return nil
+			}
+		case ':':
+			// Modifiers have to be there if there is a minus sign.
+			if !off || seen != "" {
+				return nil
+			}
+		case '-':
+			if !off {
+				off = true
+				continue
+			}
+		case 'i', 'm', 's':
+			if !strings.ContainsRune(seen, ch) {
+				seen += string(ch)
+				continue
+			}
+		}
+		return p.getErr(ErrUnrecognizedGrouping, string(p.pattern[p.textpos():p.textpos()+i+1]))
+	}
+	return p.getErr(ErrUnrecognizedGrouping, string(p.pattern[p.textpos():]))
 }
 
 func (p *parser) reset(topopts RegexOptions) {

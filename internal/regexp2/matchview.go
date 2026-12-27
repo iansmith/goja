@@ -65,6 +65,15 @@ func (v MatchView) GroupRange(num int) (index, length int, ok bool) {
 // and text metadata for every result. Initial setup and growing the engine's
 // buffers may allocate; GroupRange and GroupCount do not allocate.
 func (re *Regexp) FindRunesMatches(input []rune, startAt int, yield func(MatchView) bool) error {
+	return re.FindRunesMatchesInterruptible(input, startAt, nil, yield)
+}
+
+// ErrInterrupted is the error of a search which was stopped by its interrupt flag.
+var ErrInterrupted = errors.New("regexp2: interrupted")
+
+// FindRunesMatchesInterruptible is FindRunesMatches which returns ErrInterrupted soon after interrupt becomes not zero.
+// Another goroutine can do that, atomically. A nil interrupt is one which is always zero.
+func (re *Regexp) FindRunesMatchesInterruptible(input []rune, startAt int, interrupt *uint32, yield func(MatchView) bool) error {
 	if yield == nil {
 		return nil
 	}
@@ -80,6 +89,7 @@ func (re *Regexp) FindRunesMatches(input []rune, startAt int, yield func(MatchVi
 
 	runner := re.getRunner()
 	defer re.putRunner(runner)
+	runner.interrupt = interrupt
 	previousMatchLength := -1
 	for {
 		m, err := runner.scan(input, nil, startAt, startAt, previousMatchLength, scanCaptures, re.MatchTimeout)

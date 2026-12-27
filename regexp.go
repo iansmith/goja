@@ -1,7 +1,6 @@
 package goja
 
 import (
-	"fmt"
 	"io"
 	"sort"
 
@@ -54,20 +53,20 @@ func compileRegexp2(src string, multiline, dotAll, ignoreCase, unicode bool) (*r
 	if unicode {
 		opts |= regexp2.Unicode
 	}
-	regexp2Pattern, err1 := regexp2.Compile(src, opts)
-	if err1 != nil {
-		return nil, fmt.Errorf("Invalid regular expression (regexp2): %s (%v)", src, err1)
+	regexp2Pattern, err := regexp2.Compile(src, opts)
+	if err != nil {
+		return nil, err
 	}
 
 	return &regexp2Wrapper{rx: regexp2Pattern}, nil
 }
 
-func (p *regexpPattern) findSubmatchIndex(s String, start int) (regexpResult, int) {
-	return p.regexp2Wrapper.findSubmatchIndex(s, start, p.unicode, true)
+func (p *regexpPattern) findSubmatchIndex(vm *vm, s String, start int) (regexpResult, int) {
+	return p.regexp2Wrapper.findSubmatchIndex(vm, s, start, p.unicode, true)
 }
 
-func (p *regexpPattern) findAllSubmatchIndex(s String, start int, limit int, sticky bool) []regexpResult {
-	return p.regexp2Wrapper.findAllSubmatchIndex(s, start, limit, sticky, p.unicode)
+func (p *regexpPattern) findAllSubmatchIndex(vm *vm, s String, start int, limit int, sticky bool) []regexpResult {
+	return p.regexp2Wrapper.findAllSubmatchIndex(vm, s, start, limit, sticky, p.unicode)
 }
 
 // clone creates a copy of the regexpPattern which can be used concurrently.
@@ -95,14 +94,21 @@ type regexpObject struct {
 	standard bool
 }
 
-func (r *regexp2Wrapper) findSubmatchIndex(s String, start int, fullUnicode, doCache bool) (regexpResult, int) {
-	if fullUnicode {
-		return r.findSubmatchIndexUnicode(s, start, doCache)
+func (vm *vm) throwMatchError(err error) {
+	if err == regexp2.ErrInterrupted {
+		panic(vm.newInterruptedError())
 	}
-	return r.findSubmatchIndexUTF16(s, start, doCache), start
+	panic(rangeError(err.Error()))
 }
 
-func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache bool) regexpResult {
+func (r *regexp2Wrapper) findSubmatchIndex(vm *vm, s String, start int, fullUnicode, doCache bool) (regexpResult, int) {
+	if fullUnicode {
+		return r.findSubmatchIndexUnicode(vm, s, start, doCache)
+	}
+	return r.findSubmatchIndexUTF16(vm, s, start, doCache), start
+}
+
+func (r *regexp2Wrapper) findSubmatchIndexUTF16(vm *vm, s String, start int, doCache bool) regexpResult {
 	var runes []rune
 	if cache := r.cache; cache != nil && cache.posMap == nil && cache.target.SameAs(s) {
 		runes = cache.runes
@@ -114,7 +120,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 	// Using FindRunesMatches with a one-shot callback instead of
 	// FindRunesMatchStartingAt keeps the match state inside regexp2's runner
 	// pool, avoiding the per-call Match and match text allocations.
-	err := r.rx.FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
+	err := r.rx.FindRunesMatchesInterruptible(runes, start, &vm.interrupted, func(match regexp2.MatchView) bool {
 		matched = true
 		groupCount := match.GroupCount()
 		result = regexpResult{
@@ -135,7 +141,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 		return false
 	})
 	if err != nil {
-		panic(rangeError(err.Error()))
+		vm.throwMatchError(err)
 	}
 	if doCache && matched {
 		if r.cache == nil {
@@ -151,7 +157,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 	return result
 }
 
-func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache bool) (regexpResult, int) {
+func (r *regexp2Wrapper) findSubmatchIndexUnicode(vm *vm, s String, start int, doCache bool) (regexpResult, int) {
 	var runes []rune
 	var posMap []int
 	var mappedStart int
@@ -170,7 +176,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 	// Using FindRunesMatches with a one-shot callback instead of
 	// FindRunesMatchStartingAt keeps the match state inside regexp2's runner
 	// pool, avoiding the per-call Match and match text allocations.
-	err := r.rx.FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
+	err := r.rx.FindRunesMatchesInterruptible(runes, mappedStart, &vm.interrupted, func(match regexp2.MatchView) bool {
 		matched = true
 		groupCount := match.GroupCount()
 		result = regexpResult{
@@ -191,7 +197,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 		return false
 	})
 	if err != nil {
-		panic(rangeError(err.Error()))
+		vm.throwMatchError(err)
 	}
 	if doCache && matched {
 		if r.cache == nil {
@@ -208,7 +214,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 	return result, start
 }
 
-func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(s String, start, limit int, sticky bool) []regexpResult {
+func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(vm *vm, s String, start, limit int, sticky bool) []regexpResult {
 	runes := s.utf16Runes()
 	if limit < 0 {
 		limit = len(runes) + 1
@@ -216,7 +222,7 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(s String, start, limit int, s
 	var results []regexpResult
 	var names []string
 	var flat []int
-	err := r.rx.FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
+	err := r.rx.FindRunesMatchesInterruptible(runes, start, &vm.interrupted, func(match regexp2.MatchView) bool {
 		var result regexpResult
 		if groupCount := match.GroupCount(); groupCount > 1 {
 			if names == nil {
@@ -260,7 +266,7 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(s String, start, limit int, s
 		return limit > 0
 	})
 	if err != nil {
-		panic(rangeError(err.Error()))
+		vm.throwMatchError(err)
 	}
 	return results
 }
@@ -303,7 +309,7 @@ func posMapReverseLookup(posMap []int, pos int) (int, bool) {
 	return mapped, false
 }
 
-func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(s unicodeString, start, limit int, sticky bool) []regexpResult {
+func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(vm *vm, s unicodeString, start, limit int, sticky bool) []regexpResult {
 	var posMap []int
 	var runes []rune
 	var mappedStart int
@@ -324,7 +330,7 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(s unicodeString, start, lim
 	var results []regexpResult
 	var names []string
 	var flat []int
-	err := r.rx.FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
+	err := r.rx.FindRunesMatchesInterruptible(runes, mappedStart, &vm.interrupted, func(match regexp2.MatchView) bool {
 		var result regexpResult
 		if groupCount := match.GroupCount(); groupCount > 1 {
 			if names == nil {
@@ -366,20 +372,20 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(s unicodeString, start, lim
 		return limit > 0
 	})
 	if err != nil {
-		panic(rangeError(err.Error()))
+		vm.throwMatchError(err)
 	}
 	return results
 }
 
-func (r *regexp2Wrapper) findAllSubmatchIndex(s String, start, limit int, sticky, fullUnicode bool) []regexpResult {
+func (r *regexp2Wrapper) findAllSubmatchIndex(vm *vm, s String, start, limit int, sticky, fullUnicode bool) []regexpResult {
 	a, u := devirtualizeString(s)
 	if u != nil {
 		if fullUnicode {
-			return r.findAllSubmatchIndexUnicode(u, start, limit, sticky)
+			return r.findAllSubmatchIndexUnicode(vm, u, start, limit, sticky)
 		}
-		return r.findAllSubmatchIndexUTF16(u, start, limit, sticky)
+		return r.findAllSubmatchIndexUTF16(vm, u, start, limit, sticky)
 	}
-	return r.findAllSubmatchIndexUTF16(a, start, limit, sticky)
+	return r.findAllSubmatchIndexUTF16(vm, a, start, limit, sticky)
 }
 
 func (r *regexp2Wrapper) clone() *regexp2Wrapper {
@@ -471,7 +477,7 @@ func (r *regexpObject) execRegexp(target String) (match bool, result regexpResul
 	index := r.getLastIndex()
 	var adjustedIndex int
 	if index >= 0 && index <= int64(target.Length()) {
-		result, adjustedIndex = r.pattern.findSubmatchIndex(target, int(index))
+		result, adjustedIndex = r.pattern.findSubmatchIndex(r.val.runtime.vm, target, int(index))
 	}
 	match = len(result.indexes) > 0 && (!r.pattern.sticky || result.indexes[0] == adjustedIndex)
 

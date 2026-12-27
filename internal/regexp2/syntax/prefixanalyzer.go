@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -243,6 +244,21 @@ func findPrefix(node *RegexNode) string {
 	return vsb.String()
 }
 
+// writeRunes adds runes to a prefix. It stops at a surrogate, which a string cannot have, and then returns false:
+// nothing which follows can be added to the prefix.
+func writeRunes(vsb *bytes.Buffer, rtl bool, runes ...rune) bool {
+	if rtl && slices.ContainsFunc(runes, utf16.IsSurrogate) {
+		return false // the prefix of a match from right to left is its end
+	}
+	for _, r := range runes {
+		if utf16.IsSurrogate(r) {
+			return false
+		}
+		vsb.WriteRune(r)
+	}
+	return true
+}
+
 // tryFindPrefix stops copying a loop body once another copy would make the prefix longer than this.
 const maxLoopPrefixLength = 256
 
@@ -311,13 +327,11 @@ func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
 
 	// One character
 	case NtOne:
-		vsb.WriteRune(node.Ch)
-		return !rtl
+		return writeRunes(vsb, rtl, node.Ch) && !rtl
 
 	// Multiple characters
 	case NtMulti:
-		vsb.WriteString(string(node.Str))
-		return !rtl
+		return writeRunes(vsb, rtl, node.Str...) && !rtl
 
 	// Loop of one character
 	case NtOneloop /*NtOneloopatomic,*/, NtOnelazy:
@@ -329,8 +343,7 @@ func tryFindPrefix(node *RegexNode, vsb *bytes.Buffer) bool {
 		if node.M < count {
 			count = node.M
 		}
-		vsb.WriteString(strings.Repeat(string(node.Ch), count))
-		return count == node.N && !rtl
+		return writeRunes(vsb, rtl, slices.Repeat([]rune{node.Ch}, count)...) && count == node.N && !rtl
 
 	// Loop of a node
 	case NtLoop, NtLazyloop:
@@ -517,6 +530,9 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 				} else if node.M < reps {
 					reps = node.M
 				}
+				if utf16.IsSurrogate(node.Ch) {
+					return false
+				}
 				if reps == 1 {
 					for _, sb := range results {
 						sb.WriteRune(node.Ch)
@@ -533,14 +549,16 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 		// As with One above, this is only relevant for case-sensitive searches.
 		case NtMulti:
 			if !ignoreCase {
+				complete := true
 				for _, sb := range results {
-					sb.WriteString(string(node.Str))
+					complete = writeRunes(sb, false, node.Str...)
 				}
+				return complete
 			} else {
 				// If we're ignoring case, then only append up through characters that don't participate in case conversion.
 				// If there are any beyond that, we can't go further and need to stop with what we have.
 				for _, c := range node.Str {
-					if participatesInCaseConversion(c) {
+					if participatesInCaseConversion(c) || utf16.IsSurrogate(c) {
 						return false
 					}
 
@@ -563,7 +581,7 @@ func findPrefixesCore(node *RegexNode, res *[]*bytes.Buffer, ignoreCase bool) bo
 
 			setChars := node.Set.GetSetChars(maxPrefixes)
 
-			if len(setChars) == 0 {
+			if len(setChars) == 0 || slices.ContainsFunc(setChars, utf16.IsSurrogate) {
 				return false
 			}
 

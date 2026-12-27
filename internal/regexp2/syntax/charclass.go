@@ -248,8 +248,9 @@ func (c CharSet) mapHashFill(buf *bytes.Buffer) {
 	_ = binary.Write(buf, binary.LittleEndian, int32(len(c.ranges)))
 	_ = binary.Write(buf, binary.LittleEndian, int32(len(c.categories)))
 	for _, r := range c.ranges {
-		buf.WriteRune(r.First)
-		buf.WriteRune(r.Last)
+		// Not WriteRune, which makes all surrogates the same.
+		_ = binary.Write(buf, binary.LittleEndian, r.First)
+		_ = binary.Write(buf, binary.LittleEndian, r.Last)
 	}
 	for _, ct := range c.categories {
 		// write the length of the cat and indicate if it's negated
@@ -280,8 +281,8 @@ func NewCharSetRuntime(buf string) CharSet {
 	retVal.ranges = make([]SingleRange, lenRanges)
 	for i := 0; i < int(lenRanges); i++ {
 		r := SingleRange{}
-		r.First, _, _ = b.ReadRune()
-		r.Last, _, _ = b.ReadRune()
+		_ = binary.Read(b, binary.LittleEndian, &r.First)
+		_ = binary.Read(b, binary.LittleEndian, &r.Last)
 		retVal.ranges[i] = r
 	}
 

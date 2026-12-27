@@ -789,14 +789,18 @@ func (vm *vm) run() {
 	}
 
 	if interrupted {
-		vm.interruptLock.Lock()
-		v := &InterruptedError{
-			iface: vm.interruptVal,
-		}
-		v.stack = vm.captureStack(nil, 0)
-		vm.interruptLock.Unlock()
-		panic(v)
+		panic(vm.newInterruptedError())
 	}
+}
+
+func (vm *vm) newInterruptedError() *InterruptedError {
+	vm.interruptLock.Lock()
+	defer vm.interruptLock.Unlock()
+	v := &InterruptedError{
+		iface: vm.interruptVal,
+	}
+	v.stack = vm.captureStack(nil, 0)
+	return v
 }
 
 func (vm *vm) runWithProfiler() bool {

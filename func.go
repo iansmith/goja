@@ -1181,6 +1181,12 @@ func (g *generatorObject) validate() {
 }
 
 func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Value {
+	res, resType, ex, yielded := g.runDelegates(res, resType, ex, func() (Value, bool) {
+		return g.callDelegated(g.delegated.next, _undefined)
+	})
+	if yielded {
+		return res
+	}
 	if ex != nil {
 		g.delegated = nil
 		g.state = genStateCompleted
@@ -1190,15 +1196,9 @@ func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Val
 	case resultYield:
 		g.state = genStateSuspendedYield
 		return g.val.runtime.createIterResultObject(res, false)
-	case resultYieldDelegate:
-		g.state = genStateSuspendedYield
-		return g.delegate(res)
 	case resultYieldRes:
 		g.state = genStateSuspendedYieldRes
 		return g.val.runtime.createIterResultObject(res, false)
-	case resultYieldDelegateRes:
-		g.state = genStateSuspendedYieldRes
-		return g.delegate(res)
 	case resultNormal:
 		g.state = genStateCompleted
 		return g.val.runtime.createIterResultObject(res, true)
@@ -1208,6 +1208,12 @@ func (g *generatorObject) step(res Value, resType resultType, ex *Exception) Val
 }
 
 func (g *generatorObject) stepResult(res Value, resType resultType, ex *Exception) (Value, bool) {
+	res, resType, ex, yielded := g.runDelegates(res, resType, ex, func() (Value, bool) {
+		return g.nextDelegated(_undefined)
+	})
+	if yielded {
+		return res, true
+	}
 	if ex != nil {
 		g.delegated = nil
 		g.state = genStateCompleted
@@ -1217,15 +1223,9 @@ func (g *generatorObject) stepResult(res Value, resType resultType, ex *Exceptio
 	case resultYield:
 		g.state = genStateSuspendedYield
 		return res, true
-	case resultYieldDelegate:
-		g.state = genStateSuspendedYield
-		return g.delegateResult(res)
 	case resultYieldRes:
 		g.state = genStateSuspendedYieldRes
 		return res, true
-	case resultYieldDelegateRes:
-		g.state = genStateSuspendedYieldRes
-		return g.delegateResult(res)
 	case resultNormal:
 		g.state = genStateCompleted
 		return res, false
@@ -1234,32 +1234,57 @@ func (g *generatorObject) stepResult(res Value, resType resultType, ex *Exceptio
 	}
 }
 
-func (g *generatorObject) delegate(v Value) Value {
-	ex := g.val.runtime.try(func() {
-		g.delegated = g.val.runtime.getIterator(v, nil)
-	})
-	if ex != nil {
+// runDelegates runs the generator on, from a result of one of its steps, for as long as it delegates to an iterator and
+// that is done at once. If yielded is true res is what first returned for an iterator that is not done, otherwise the
+// result is that of the first step which does not delegate. first makes the first call of the iterator's next().
+//
+// It is a loop because a generator can delegate any number of times before it yields.
+func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Exception, first func() (Value, bool)) (_ Value, _ resultType, _ *Exception, yielded bool) {
+	for ex == nil && (resType == resultYieldDelegate || resType == resultYieldDelegateRes) {
+		var done bool
+		ex = g.val.runtime.vm.try(func() {
+			g.delegated = g.val.runtime.getIterator(res, nil)
+		})
+		if ex == nil {
+			g.state = genStateSuspendedYield
+			if resType == resultYieldDelegateRes {
+				g.state = genStateSuspendedYieldRes
+			}
+			ex = g.tryNested(func() {
+				res, done = first()
+			})
+			if ex == nil && !done {
+				return res, resType, nil, true
+			}
+		}
 		g.delegated = nil
-		g.state = genStateCompleted
-		return g.step(g.gen.nextThrow(ex))
+		g.state = genStateExecuting
+		if ex != nil {
+			res, resType, ex = g.gen.nextThrow(ex)
+			continue
+		}
+		if resType != resultYieldDelegateRes {
+			res = nil
+		}
+		res, resType, ex = g.gen.next(res)
 	}
-	return g.next(_undefined)
+	return res, resType, ex, false
 }
 
-func (g *generatorObject) delegateResult(v Value) (Value, bool) {
-	ex := g.val.runtime.try(func() {
-		g.delegated = g.val.runtime.getIterator(v, nil)
+// tryNested calls fn, which calls the delegated iterator, with a frame of its own on the call stack. The iterator can be
+// a generator which delegates too, and so on, without a call of a script function, and only the frames limit the depth.
+func (g *generatorObject) tryNested(fn func()) *Exception {
+	vm := g.gen.vm
+	return vm.try(func() {
+		vm.pushCtx()
+		vm.prg, vm.sb = nil, -1
+		fn()
+		vm.popCtx()
 	})
-	if ex != nil {
-		g.delegated = nil
-		g.state = genStateCompleted
-		return g.stepResult(g.gen.nextThrow(ex))
-	}
-	return g.nextResult(_undefined)
 }
 
 func (g *generatorObject) tryCallDelegated(fn func() (Value, bool)) (ret Value, done bool) {
-	ex := g.val.runtime.try(func() {
+	ex := g.tryNested(func() {
 		ret, done = fn()
 	})
 	if ex != nil {
@@ -1279,6 +1304,17 @@ func (g *generatorObject) callDelegated(method func(FunctionCall) Value, v Value
 	return res, false
 }
 
+// nextDelegated calls next() of the delegated iterator, and returns the value rather than the result object.
+func (g *generatorObject) nextDelegated(v Value) (value Value, done bool) {
+	if g.delegated.nextRes != nil {
+		value, valid := g.delegated.nextRes(v)
+		return value, !valid
+	}
+	res := g.val.runtime.toObject(g.delegated.next(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
+	done = iteratorComplete(res)
+	return iteratorValue(res), done
+}
+
 func (g *generatorObject) nextResult(v Value) (Value, bool) {
 	g.validate()
 	if g.state == genStateCompleted {
@@ -1286,15 +1322,9 @@ func (g *generatorObject) nextResult(v Value) (Value, bool) {
 	}
 	if g.delegated != nil {
 		var value Value
-		var valid bool
-		ex := g.val.runtime.try(func() {
-			if g.delegated.nextRes != nil {
-				value, valid = g.delegated.nextRes(v)
-			} else {
-				res := g.val.runtime.toObject(g.delegated.next(FunctionCall{This: g.delegated.iterator, Arguments: []Value{nilSafe(v)}}))
-				value = iteratorValue(res)
-				valid = !iteratorComplete(res)
-			}
+		var done bool
+		ex := g.tryNested(func() {
+			value, done = g.nextDelegated(v)
 		})
 		if ex != nil {
 			g.delegated = nil
@@ -1302,7 +1332,7 @@ func (g *generatorObject) nextResult(v Value) (Value, bool) {
 			return g.stepResult(g.gen.nextThrow(ex))
 		}
 
-		if valid {
+		if !done {
 			return value, true
 		} else {
 			g.delegated = nil

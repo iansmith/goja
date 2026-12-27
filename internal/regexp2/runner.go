@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -66,6 +67,9 @@ type Runner struct {
 	runmatch *Match // result object
 	// Reusable metadata for internal string scans. Returned matches own theirs.
 	textInfo *matchText
+
+	// interrupt, if it is not nil, stops the scan with ErrInterrupted once it is not zero.
+	interrupt *uint32
 
 	timeout  time.Duration // timeout in milliseconds (needed for actual)
 	deadline fasttime
@@ -200,6 +204,9 @@ func (r *Runner) scan(rt []rune, textInfo *matchText, textstart, candidate, prev
 		}
 
 		if findFirstChar(r) {
+			if r.isInterrupted() {
+				return nil, ErrInterrupted
+			}
 			if !r.ignoreTimeout {
 				if err := r.CheckTimeout(); err != nil {
 					return nil, err
@@ -252,6 +259,9 @@ func executeDefault(r *Runner) error {
 			r.dumpState()
 		}
 
+		if r.isInterrupted() {
+			return ErrInterrupted
+		}
 		if !r.ignoreTimeout {
 			if err := r.CheckTimeout(); err != nil {
 				return err
@@ -2737,6 +2747,10 @@ func (r *Runner) ecmaBoundaryOptions() RegexOptions {
 	return None
 }
 
+func (r *Runner) isInterrupted() bool {
+	return r.interrupt != nil && atomic.LoadUint32(r.interrupt) != 0
+}
+
 func (r *Runner) startTimeoutWatch() {
 	if r.ignoreTimeout {
 		return
@@ -2769,6 +2783,7 @@ func (re *Regexp) getRunner() *Runner {
 // putRunner returns a runner to the re's pool cache.
 func (re *Regexp) putRunner(r *Runner) {
 	r.Runtext = nil
+	r.interrupt = nil
 	r.code = re.code
 	if r.runmatch != nil {
 		r.runmatch.text = nil
