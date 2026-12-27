@@ -1888,7 +1888,7 @@ func TestInterruptInWrappedFunctionExpectInteruptError(t *testing.T) {
 	}
 }
 
-func TestInterruptInWrappedFunctionExpectStackOverflowError(t *testing.T) {
+func TestStackOverflowInWrappedFunction(t *testing.T) {
 	rt := New()
 	rt.SetMaxCallStackSize(5)
 	// this test panics as otherwise goja will recover and possibly loop
@@ -1913,9 +1913,8 @@ func TestInterruptInWrappedFunctionExpectStackOverflowError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error but got no error")
 	}
-	var soErr *StackOverflowError
-	if !errors.As(err, &soErr) {
-		t.Fatalf("Wrong error type: %T", err)
+	if !isStackOverflow(err) {
+		t.Fatalf("Wrong error: %T: %v", err, err)
 	}
 }
 
@@ -2087,9 +2086,8 @@ func TestStackOverflowInAsyncOrGeneratorDoesNotLeakFrames(t *testing.T) {
 					t.Fatal(err)
 				}
 				_, err := r.RunString(`walk()`)
-				var soErr *StackOverflowError
-				if !errors.As(err, &soErr) {
-					t.Fatalf("max call stack size %d: expected *StackOverflowError, got %T: %v", size, err, err)
+				if !isStackOverflow(err) {
+					t.Fatalf("max call stack size %d: expected a RangeError, got %T: %v", size, err, err)
 				}
 				if l := len(r.vm.callStack); l != 0 {
 					t.Fatalf("max call stack size %d: call stack is not empty: %d frame(s) left", size, l)
@@ -2770,7 +2768,13 @@ func TestDeclareGlobalFunc(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 }
 
-func TestStackOverflowError(t *testing.T) {
+// isStackOverflow reports whether err is the RangeError thrown when the call stack limit is exceeded.
+func isStackOverflow(err error) bool {
+	var ex *Exception
+	return errors.As(err, &ex) && ex.Value().String() == "RangeError: Maximum call stack size exceeded"
+}
+
+func TestStackOverflow(t *testing.T) {
 	vm := New()
 	vm.SetMaxCallStackSize(3)
 	_, err := vm.RunString(`
@@ -2779,8 +2783,136 @@ func TestStackOverflowError(t *testing.T) {
 	}
 	f();
 	`)
-	if _, ok := err.(*StackOverflowError); !ok {
+	if !isStackOverflow(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestStackOverflowIsCatchable(t *testing.T) {
+	for name, script := range map[string]string{
+		"function":      `function f() { f(); } f`,
+		"forEach":       `function f() { [1].forEach(f); } f`,
+		"toString":      `const o = {toString() { return String(o); }}; () => String(o)`,
+		"getter":        `const o = {get x() { return o.x; }}; () => o.x`,
+		"constructor":   `class C { constructor() { new C(); } } () => new C()`,
+		"class field":   `class C { x = new C(); } () => new C()`,
+		"proxy trap":    `const p = new Proxy({}, {get(t, k, r) { return r[k]; }}); () => p.x`,
+		"proxy call":    `const p = new Proxy(() => p(), {}); () => p()`,
+		"bound":         `const f = (() => f()).bind(null); f`,
+		"eval":          `function f() { eval("f()"); } f`,
+		"indirect eval": `globalThis.f = function() { (0, eval)("f()"); }; f`,
+		"generator":     `function* g() { for (const x of g()) {} } () => g().next()`,
+		"iterator":      `const o = {[Symbol.iterator]() { return [...o]; }}; () => [...o]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The overflow hits a different push depending on the limit.
+			for size := 60; size < 72; size++ {
+				vm := New()
+				vm.SetMaxCallStackSize(size)
+				fn, err := vm.RunString(script)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := vm.Set("fn", fn); err != nil {
+					t.Fatal(err)
+				}
+				res, err := vm.RunString(`
+				const log = [];
+				function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); }
+				function run() {
+					try {
+						try { fn(); } finally { log.push("finally"); }
+					} catch (e) {
+						log.push(e instanceof RangeError, e.message);
+					}
+				}
+				run();
+				// the whole of the stack is available again
+				log.push(depth(50));
+				run();
+				Promise.resolve().then(() => { globalThis.jobRan = true; });
+				log.join();
+				`)
+				if err != nil {
+					t.Fatalf("max call stack size %d: %v", size, err)
+				}
+				const once = "finally,true,Maximum call stack size exceeded"
+				if s := res.String(); s != once+",50,"+once {
+					t.Fatalf("max call stack size %d: %s", size, s)
+				}
+				if v := vm.Get("jobRan"); v == nil || !v.ToBoolean() {
+					t.Fatalf("max call stack size %d: the promise job did not run", size)
+				}
+				assertNoLeakedFrames(t, vm)
+			}
+		})
+	}
+}
+
+// A generator that cannot be resumed because the stack is full is completed, as it is by any other exception,
+// and not left in the executing state.
+func TestStackOverflowResumingGenerator(t *testing.T) {
+	for _, method := range []string{`next()`, `return(1)`, `throw(1)`} {
+		t.Run(method, func(t *testing.T) {
+			vm := New()
+			vm.SetMaxCallStackSize(50)
+			res, err := vm.RunString(`
+			function* g() { yield 1; yield 2; }
+			let caught;
+			const its = [];
+			function deep() {
+				const it = g();
+				it.next();
+				its.push(it);
+				try { deep(); } catch (e) {}
+				try { it.` + method + `; } catch (e) { if (e instanceof RangeError) caught = it; }
+			}
+			try { deep(); } catch (e) {}
+			caught === undefined ? "not hit" : JSON.stringify(caught.next());
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := res.String(); s != `{"done":true}` {
+				t.Fatal(s)
+			}
+			assertNoLeakedFrames(t, vm)
+		})
+	}
+}
+
+// Go code that runs a script when the stack is full gets the error, and the caller's frame is left alone.
+func TestStackOverflowInNestedRunProgram(t *testing.T) {
+	for size := 1; size <= 32; size++ {
+		vm := New()
+		vm.SetMaxCallStackSize(size)
+		var overflows int
+		if err := vm.Set("run", func() {
+			if _, err := vm.RunString(`walk()`); err != nil {
+				if !isStackOverflow(err) {
+					t.Errorf("max call stack size %d: %T: %v", size, err, err)
+				}
+				overflows++
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := vm.RunString(`
+		let calls = 0, returns = 0;
+		function walk() { const local = ++calls; run(); if (local > 0) returns++; }
+		try { walk(); } catch (e) {}
+		calls - returns;
+		`)
+		if err != nil {
+			t.Fatalf("max call stack size %d: %v", size, err)
+		}
+		if n := res.ToInteger(); n < 0 || n > 1 {
+			t.Fatalf("max call stack size %d: %d calls did not return", size, n)
+		}
+		if overflows > 1 {
+			t.Fatalf("max call stack size %d: %d overflows", size, overflows)
+		}
+		assertNoLeakedFrames(t, vm)
 	}
 }
 
