@@ -2884,6 +2884,43 @@ func TestStackOverflowResumingGenerator(t *testing.T) {
 	}
 }
 
+// The resolving functions of a Promise subclass are called by a job, outside of any script. What they throw ends that
+// job and no other, and does not come out of RunString() as a panic.
+func TestExceptionInPromiseCapabilityFunctions(t *testing.T) {
+	for name, throws := range map[string]string{
+		"overflow": `(function f() { f(); })()`,
+		"throw":    `throw new Error("boom")`,
+	} {
+		for _, handler := range []string{`() => 2`, `() => { throw 2; }`} {
+			t.Run(name+", "+handler, func(t *testing.T) {
+				vm := New()
+				vm.SetMaxCallStackSize(100)
+				_, err := vm.RunString(`
+				let on = false;
+				function fail() { if (on) { ` + throws + `; } }
+				class P extends Promise {
+					constructor(executor) {
+						super((resolve, reject) => {
+							executor(v => { fail(); resolve(v); }, v => { fail(); reject(v); });
+						});
+					}
+				}
+				P.resolve(1).then(` + handler + `);
+				Promise.resolve().then(() => { globalThis.jobRan = true; });
+				on = true;
+				`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v := vm.Get("jobRan"); v == nil || !v.ToBoolean() {
+					t.Fatal("the next job did not run")
+				}
+				assertNoLeakedFrames(t, vm)
+			})
+		}
+	}
+}
+
 // Go code that runs a script when the stack is full gets the error, and the caller's frame is left alone.
 func TestStackOverflowInNestedRunProgram(t *testing.T) {
 	for size := 1; size <= 32; size++ {
