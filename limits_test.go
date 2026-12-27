@@ -123,3 +123,21 @@ func TestStackTraceDoesNotRunNameGetter(t *testing.T) {
 		t.Errorf("got %v", res)
 	}
 }
+
+func TestUnwindAsInChrome(t *testing.T) { testAsInChrome(t, "unwind_chrome") }
+
+// What a script throws while an argument of a Go function is converted is what the call throws.
+func TestArgumentConversionThrows(t *testing.T) {
+	r := New()
+	r.Set("strings", func([]string) {})
+	res, err := r.RunString(`
+	[{ [Symbol.iterator]() { throw "T" } }, new Proxy({}, { get() { throw "G" } }), 1].map(v => {
+		try { strings(v) } catch (e) { return e instanceof TypeError ? "TypeError" : e }
+	}).join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.String() != "T,G,TypeError" {
+		t.Errorf("got %v", res)
+	}
+}
