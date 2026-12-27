@@ -8,18 +8,22 @@ import (
 	"time"
 )
 
-// TestRegexpAsInChrome compares the results of regular expressions which have surrogates, groups of other regular
-// expression languages and modifiers with those of Chrome.
-func TestRegexpAsInChrome(t *testing.T) {
-	script, err := os.ReadFile("testdata/regexp_chrome.js")
+func TestRegexpAsInChrome(t *testing.T)       { testAsInChrome(t, "regexp_chrome") }
+func TestRegexpEscapeAsInChrome(t *testing.T) { testAsInChrome(t, "regexp_escape_chrome") }
+func TestGeneratorAsInChrome(t *testing.T)    { testAsInChrome(t, "generator_chrome") }
+
+// testAsInChrome compares what testdata/<name>.js logs with what it logs in Chrome.
+func testAsInChrome(t *testing.T, name string) {
+	script, err := os.ReadFile("testdata/" + name + ".js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := os.ReadFile("testdata/regexp_chrome.json")
+	expected, err := os.ReadFile("testdata/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	vm := New()
+	vm.SetMaxCallStackSize(5000)
 	if err := vm.Set("expected", string(expected)); err != nil {
 		t.Fatal(err)
 	}
@@ -166,4 +170,22 @@ func TestManyDelegatesInOneNext(t *testing.T) {
 	assert.sameValue(JSON.stringify([...g()]), JSON.stringify([3 * N]));
 	`
 	testScriptWithTestLib(SCRIPT, _undefined, t)
+}
+
+// These took minutes: a set of nearly all characters went through all of them for /i, and nested groups that repeat were
+// walked over again at each level.
+func TestRegexpCompileTime(t *testing.T) {
+	const SCRIPT = `
+	for (let i = 0; i < 400; i++) {
+		assert(new RegExp("^\\S+@\\S+\\.\\W." + i, "i").test("a@b.-c" + i));
+		assert(new RegExp("^[^a]+$" + "|" + i, "iu").test("bcd"));
+	}
+	const D = 1500;
+	assert(new RegExp("(".repeat(D) + "a" + ")*".repeat(D)).test("a"));
+	`
+	start := time.Now()
+	testScriptWithTestLib(SCRIPT, _undefined, t)
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("took %v", elapsed)
+	}
 }
