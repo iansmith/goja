@@ -1,6 +1,7 @@
 package goja
 
 import (
+	"errors"
 	"encoding/json"
 	"os"
 	"runtime/debug"
@@ -188,5 +189,36 @@ func TestRegexpCompileTime(t *testing.T) {
 	testScriptWithTestLib(SCRIPT, _undefined, t)
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Fatalf("took %v", elapsed)
+	}
+}
+
+// An interrupt while a generator calls the iterator it delegates to does not leave the generator running.
+func TestInterruptInDelegate(t *testing.T) {
+	r := New()
+	interrupt := true
+	r.Set("hook", func() {
+		if interrupt {
+			interrupt = false
+			r.Interrupt("stop")
+		}
+	})
+	_, err := r.RunString(`
+	var g = (function* () {
+		yield 1;
+		yield* { [Symbol.iterator]() { return this }, n: 1, next() { hook(); return { done: false, value: ++this.n } } };
+	})();
+	g.next();
+	g.next();
+	`)
+	var interrupted *InterruptedError
+	if !errors.As(err, &interrupted) {
+		t.Fatalf("got %v", err)
+	}
+	v, err := r.RunString(`g.next().value + "," + g.return(9).value`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.String() != "2,9" {
+		t.Fatalf("got %v", v)
 	}
 }
