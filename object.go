@@ -1266,6 +1266,8 @@ type recursivePropIter struct {
 	o    objectImpl
 	cur  iterNextFunc
 	seen map[unistring.String]struct{}
+
+	chain protoChain
 }
 
 type enumerableIter struct {
@@ -1308,7 +1310,7 @@ func (i *recursivePropIter) next() (propIterItem, iterNextFunc) {
 		var item propIterItem
 		item, i.cur = i.cur()
 		if i.cur == nil {
-			if proto := i.o.proto(); proto != nil {
+			if proto := i.chain.next(i.o); proto != nil {
 				i.cur = proto.self.iterateStringKeys()
 				i.o = proto.self
 				continue

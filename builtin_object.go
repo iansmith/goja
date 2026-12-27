@@ -427,8 +427,9 @@ func (r *Runtime) objectproto_hasOwnProperty(call FunctionCall) Value {
 func (r *Runtime) objectproto_isPrototypeOf(call FunctionCall) Value {
 	if v, ok := call.Argument(0).(*Object); ok {
 		o := call.This.ToObject(r)
+		var chain protoChain
 		for {
-			v = v.self.proto()
+			v = chain.next(v.self)
 			if v == nil {
 				break
 			}

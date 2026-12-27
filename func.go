@@ -591,6 +591,9 @@ func (f *classFuncObject) construct(args []Value, newTarget *Object) *Object {
 		newTarget = f.val
 	}
 	if f.prg == nil {
+		vm := f.val.runtime.vm
+		vm.enterNative() // the parent can lead to f again
+		defer vm.leaveNative()
 		instance := f.createInstance(args, newTarget)
 		f._initFields(instance)
 		return instance
@@ -759,8 +762,9 @@ func hasInstance(val *Object, v Value) bool {
 	if v, ok := v.(*Object); ok {
 		o := val.self.getStr("prototype", nil)
 		if o1, ok := o.(*Object); ok {
+			var chain protoChain
 			for {
-				v = v.self.proto()
+				v = chain.next(v.self)
 				if v == nil {
 					return false
 				}
@@ -1282,7 +1286,7 @@ func (g *generatorObject) stepUnread(res Value, resType resultType, ex *Exceptio
 func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Exception, first func() (Value, bool)) (_ Value, _ resultType, _ *Exception, yielded bool) {
 	for ex == nil && (resType == resultYieldDelegate || resType == resultYieldDelegateRes) {
 		var done bool
-		ex = g.val.runtime.vm.try(func() {
+		ex = g.tryNested(func() {
 			g.delegated = g.val.runtime.getIterator(res, nil)
 		})
 		if ex == nil {
@@ -1311,7 +1315,7 @@ func (g *generatorObject) runDelegates(res Value, resType resultType, ex *Except
 	return res, resType, ex, false
 }
 
-// tryNested calls fn, which calls the delegated iterator, and counts it as a call. The iterator can be
+// tryNested calls fn, which calls the delegated iterator or gets it, and counts it as a call. The iterator can be
 // a generator which delegates too, and so on, without a call of a script function, and only the count limits the depth.
 // The generator is running meanwhile.
 func (g *generatorObject) tryNested(fn func()) *Exception {

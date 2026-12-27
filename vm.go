@@ -857,7 +857,14 @@ func getFuncName(stack []Value, sb int) unistring.String {
 			if _, isProxy := f.self.(*proxyObject); isProxy {
 				return "proxy"
 			}
-			return nilSafe(f.self.getStr("name", nil)).string()
+			// Without running code of the script: a getter, or the toString() of an object.
+			name := f.self.getOwnPropStr("name")
+			if prop, ok := name.(*valueProperty); ok {
+				name = prop.value
+			}
+			if name, ok := name.(String); ok {
+				return name.string()
+			}
 		}
 	}
 	return ""
@@ -5454,12 +5461,8 @@ var asyncIterNext _asyncIterNext
 
 func (_asyncIterNext) exec(vm *vm) {
 	iter := vm.iterStack[len(vm.iterStack)-1].aiter
-	vm.stack.expand(vm.sp + 1)
-	vm.stack[vm.sp] = iter.callNext()
-	vm.sp++
-	// await
-	vm.stack[vm.sp] = await
-	vm.sp++
+	vm.push(iter.callNext())
+	vm.push(await)
 	vm.pc = -vm.pc
 }
 

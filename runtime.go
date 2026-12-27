@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -3221,6 +3222,10 @@ func (r *Runtime) leave() {
 	for len(r.jobQueue) > 0 {
 		jobs, r.jobQueue = r.jobQueue, jobs[:0]
 		for _, job := range jobs {
+			// A job can add another without running code of the script, which would notice.
+			if atomic.LoadUint32(&r.vm.interrupted) != 0 {
+				panic(r.vm.newInterruptedError())
+			}
 			job()
 		}
 	}

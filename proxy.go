@@ -308,6 +308,13 @@ type proxyObject struct {
 	ctor    func(args []Value, newTarget *Object) *Object
 }
 
+// enter counts an operation on the proxy like a call, as the handler, the target or a prototype can lead to the proxy again.
+func (p *proxyObject) enter() *vm {
+	vm := p.val.runtime.vm
+	vm.enterNative()
+	return vm
+}
+
 func (p *proxyObject) checkHandler() proxyHandler {
 	r := p.val.runtime
 	if handler := p.handler; handler != nil {
@@ -317,6 +324,7 @@ func (p *proxyObject) checkHandler() proxyHandler {
 }
 
 func (p *proxyObject) proto() *Object {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().getPrototypeOf(target); ok {
 		var handlerProto *Object
@@ -333,6 +341,7 @@ func (p *proxyObject) proto() *Object {
 }
 
 func (p *proxyObject) setProto(proto *Object, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().setPrototypeOf(target, proto); ok {
 		if v {
@@ -350,6 +359,7 @@ func (p *proxyObject) setProto(proto *Object, throw bool) bool {
 }
 
 func (p *proxyObject) isExtensible() bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if booleanTrapResult, ok := p.checkHandler().isExtensible(p.target); ok {
 		if te := target.self.isExtensible(); booleanTrapResult != te {
@@ -362,6 +372,7 @@ func (p *proxyObject) isExtensible() bool {
 }
 
 func (p *proxyObject) preventExtensions(throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if booleanTrapResult, ok := p.checkHandler().preventExtensions(target); ok {
 		if !booleanTrapResult {
@@ -424,6 +435,7 @@ func (p *proxyObject) proxyDefineOwnPropertyPostCheck(name unistring.String, get
 }
 
 func (p *proxyObject) defineOwnPropertyStr(name unistring.String, descr PropertyDescriptor, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if booleanTrapResult, ok := p.checkHandler().definePropertyStr(target, name, descr); ok {
 		if !p.proxyDefineOwnPropertyPreCheck(booleanTrapResult, throw) {
@@ -436,6 +448,7 @@ func (p *proxyObject) defineOwnPropertyStr(name unistring.String, descr Property
 }
 
 func (p *proxyObject) defineOwnPropertyIdx(idx valueInt, descr PropertyDescriptor, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if booleanTrapResult, ok := p.checkHandler().definePropertyIdx(target, idx, descr); ok {
 		if !p.proxyDefineOwnPropertyPreCheck(booleanTrapResult, throw) {
@@ -449,6 +462,7 @@ func (p *proxyObject) defineOwnPropertyIdx(idx valueInt, descr PropertyDescripto
 }
 
 func (p *proxyObject) defineOwnPropertySym(s *Symbol, descr PropertyDescriptor, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if booleanTrapResult, ok := p.checkHandler().definePropertySym(target, s, descr); ok {
 		if !p.proxyDefineOwnPropertyPreCheck(booleanTrapResult, throw) {
@@ -477,6 +491,7 @@ func (p *proxyObject) proxyHasChecks(targetProp Value, target *Object, name fmt.
 // (see proxyHandler.hasAndGetStr) it is used, subject to the same invariant checks as the separate
 // traps; otherwise HasProperty and Get are performed as separate steps in the prescribed order.
 func (p *proxyObject) hasAndGetStr(name unistring.String, receiver Value) (Value, bool) {
+	defer p.enter().leaveNative()
 	target := p.target
 	if receiver == nil {
 		receiver = p.val
@@ -497,6 +512,7 @@ func (p *proxyObject) hasAndGetStr(name unistring.String, receiver Value) (Value
 }
 
 func (p *proxyObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
+	defer p.enter().leaveNative()
 	target := p.target
 	if receiver == nil {
 		receiver = p.val
@@ -517,6 +533,7 @@ func (p *proxyObject) hasAndGetIdx(idx valueInt, receiver Value) (Value, bool) {
 }
 
 func (p *proxyObject) hasPropertyStr(name unistring.String) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if b, ok := p.checkHandler().hasStr(target, name); ok {
 		if !b {
@@ -529,6 +546,7 @@ func (p *proxyObject) hasPropertyStr(name unistring.String) bool {
 }
 
 func (p *proxyObject) hasPropertyIdx(idx valueInt) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if b, ok := p.checkHandler().hasIdx(target, idx); ok {
 		if !b {
@@ -541,6 +559,7 @@ func (p *proxyObject) hasPropertyIdx(idx valueInt) bool {
 }
 
 func (p *proxyObject) hasPropertySym(s *Symbol) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if b, ok := p.checkHandler().hasSym(target, s); ok {
 		if !b {
@@ -619,6 +638,7 @@ func (p *proxyObject) proxyGetOwnPropertyDescriptor(name unistring.String, getNa
 }
 
 func (p *proxyObject) getOwnPropStr(name unistring.String) Value {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().getOwnPropertyDescriptorStr(target, name); ok {
 		return p.proxyGetOwnPropertyDescriptor(name, nil, target.self.getOwnPropStr(name), target, v)
@@ -628,6 +648,7 @@ func (p *proxyObject) getOwnPropStr(name unistring.String) Value {
 }
 
 func (p *proxyObject) getOwnPropIdx(idx valueInt) Value {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().getOwnPropertyDescriptorIdx(target, idx); ok {
 		return p.proxyGetOwnPropertyDescriptor("", func() unistring.String { return idx.string() }, target.self.getOwnPropIdx(idx), target, v)
@@ -637,6 +658,7 @@ func (p *proxyObject) getOwnPropIdx(idx valueInt) Value {
 }
 
 func (p *proxyObject) getOwnPropSym(s *Symbol) Value {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().getOwnPropertyDescriptorSym(target, s); ok {
 		return p.proxyGetOwnPropertyDescriptor("", func() unistring.String { return s.descriptiveString().string() }, target.self.getOwnPropSym(s), target, v)
@@ -660,6 +682,7 @@ func (p *proxyObject) proxyGetChecks(targetProp, trapResult Value, name fmt.Stri
 }
 
 func (p *proxyObject) getStr(name unistring.String, receiver Value) Value {
+	defer p.enter().leaveNative()
 	target := p.target
 	if receiver == nil {
 		receiver = p.val
@@ -672,6 +695,7 @@ func (p *proxyObject) getStr(name unistring.String, receiver Value) Value {
 }
 
 func (p *proxyObject) getIdx(idx valueInt, receiver Value) Value {
+	defer p.enter().leaveNative()
 	target := p.target
 	if receiver == nil {
 		receiver = p.val
@@ -684,6 +708,7 @@ func (p *proxyObject) getIdx(idx valueInt, receiver Value) Value {
 }
 
 func (p *proxyObject) getSym(s *Symbol, receiver Value) Value {
+	defer p.enter().leaveNative()
 	target := p.target
 	if receiver == nil {
 		receiver = p.val
@@ -716,6 +741,7 @@ func (p *proxyObject) proxySetPostCheck(targetProp, value Value, name fmt.String
 }
 
 func (p *proxyObject) proxySetStr(name unistring.String, value, receiver Value, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().setStr(target, name, value, receiver); ok {
 		if p.proxySetPreCheck(v, throw, name) {
@@ -728,6 +754,7 @@ func (p *proxyObject) proxySetStr(name unistring.String, value, receiver Value, 
 }
 
 func (p *proxyObject) proxySetIdx(idx valueInt, value, receiver Value, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().setIdx(target, idx, value, receiver); ok {
 		if p.proxySetPreCheck(v, throw, idx) {
@@ -740,6 +767,7 @@ func (p *proxyObject) proxySetIdx(idx valueInt, value, receiver Value, throw boo
 }
 
 func (p *proxyObject) proxySetSym(s *Symbol, value, receiver Value, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().setSym(target, s, value, receiver); ok {
 		if p.proxySetPreCheck(v, throw, s) {
@@ -794,6 +822,7 @@ func (p *proxyObject) proxyDeleteCheck(trapResult bool, targetProp Value, name f
 }
 
 func (p *proxyObject) deleteStr(name unistring.String, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().deleteStr(target, name); ok {
 		p.proxyDeleteCheck(v, target.self.getOwnPropStr(name), name, target, throw)
@@ -804,6 +833,7 @@ func (p *proxyObject) deleteStr(name unistring.String, throw bool) bool {
 }
 
 func (p *proxyObject) deleteIdx(idx valueInt, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().deleteIdx(target, idx); ok {
 		p.proxyDeleteCheck(v, target.self.getOwnPropIdx(idx), idx, target, throw)
@@ -814,6 +844,7 @@ func (p *proxyObject) deleteIdx(idx valueInt, throw bool) bool {
 }
 
 func (p *proxyObject) deleteSym(s *Symbol, throw bool) bool {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().deleteSym(target, s); ok {
 		p.proxyDeleteCheck(v, target.self.getOwnPropSym(s), s, target, throw)
@@ -848,6 +879,7 @@ func (p *proxyObject) keys(all bool, _ []Value) []Value {
 }
 
 func (p *proxyObject) proxyOwnKeys() ([]Value, bool) {
+	defer p.enter().leaveNative()
 	target := p.target
 	if v, ok := p.checkHandler().ownKeys(target); ok {
 		keys := p.val.runtime.toObject(v)
@@ -948,6 +980,7 @@ func (p *proxyObject) assertConstructor() func(args []Value, newTarget *Object) 
 }
 
 func (p *proxyObject) apply(call FunctionCall) Value {
+	defer p.enter().leaveNative()
 	if p.call == nil {
 		panic(p.val.runtime.NewTypeError("proxy target is not a function"))
 	}
@@ -958,6 +991,7 @@ func (p *proxyObject) apply(call FunctionCall) Value {
 }
 
 func (p *proxyObject) construct(args []Value, newTarget *Object) *Object {
+	defer p.enter().leaveNative()
 	if p.ctor == nil {
 		panic(p.val.runtime.NewTypeError("proxy target is not a constructor"))
 	}
@@ -1078,6 +1112,23 @@ func (p *proxyObject) export(*objectExportCtx) interface{} {
 	return Proxy{
 		proxy: p,
 	}
+}
+
+// protoChain goes along a prototype chain, which can go on without end where it has a proxy.
+type protoChain struct {
+	proxies int
+}
+
+// maxProxiesInProtoChain is V8's JSProxy::kMaxIterationLimit.
+const maxProxiesInProtoChain = 100 * 1024
+
+func (c *protoChain) next(o objectImpl) *Object {
+	if _, ok := o.(*proxyObject); ok {
+		if c.proxies++; c.proxies > maxProxiesInProtoChain {
+			panic(rangeError("Maximum call stack size exceeded"))
+		}
+	}
+	return o.proto()
 }
 
 func (p *proxyObject) revoke() {

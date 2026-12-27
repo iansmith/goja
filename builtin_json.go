@@ -50,15 +50,73 @@ func (r *Runtime) builtinJSON_parse(call FunctionCall) Value {
 	return value
 }
 
-func (r *Runtime) builtinJSON_decodeToken(d *json.Decoder, tok json.Token) (Value, error) {
-	switch tok := tok.(type) {
-	case json.Delim:
-		switch tok {
-		case '{':
-			return r.builtinJSON_decodeObject(d)
-		case '[':
-			return r.builtinJSON_decodeArray(d)
+// jsonContainer is an object, or an array if object is nil, that builtinJSON_decodeValue has not read to its end.
+type jsonContainer struct {
+	object *Object
+	key    unistring.String
+	array  []Value
+}
+
+func (c *jsonContainer) add(value Value) {
+	if c.object != nil {
+		c.object.self._putProp(c.key, value, true, true, true)
+	} else {
+		c.array = append(c.array, value)
+	}
+}
+
+// builtinJSON_decodeValue is not recursive, so that nothing limits how deep the text is nested.
+func (r *Runtime) builtinJSON_decodeValue(d *json.Decoder) (Value, error) {
+	var open []jsonContainer
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return nil, err
 		}
+		var top *jsonContainer
+		if len(open) > 0 {
+			top = &open[len(open)-1]
+		}
+		var value Value
+		switch {
+		case top != nil && top.object != nil && tok == json.Delim('}'):
+			value = top.object
+			open = open[:len(open)-1]
+		case top != nil && top.object == nil && tok == json.Delim(']'):
+			value = r.newArrayValues(top.array)
+			open = open[:len(open)-1]
+		case top != nil && top.object != nil:
+			key, ok := tok.(string)
+			if !ok {
+				return nil, fmt.Errorf("Unexpected token (%T): %v", tok, tok)
+			}
+			top.key = unistring.NewFromString(key)
+			if tok, err = d.Token(); err != nil {
+				return nil, err
+			}
+			fallthrough
+		default:
+			switch tok {
+			case json.Delim('{'):
+				open = append(open, jsonContainer{object: r.NewObject()})
+				continue
+			case json.Delim('['):
+				open = append(open, jsonContainer{})
+				continue
+			}
+			if value, err = builtinJSON_decodeToken(tok); err != nil {
+				return nil, err
+			}
+		}
+		if len(open) == 0 {
+			return value, nil
+		}
+		open[len(open)-1].add(value)
+	}
+}
+
+func builtinJSON_decodeToken(tok json.Token) (Value, error) {
+	switch tok := tok.(type) {
 	case nil:
 		return _null, nil
 	case string:
@@ -79,73 +137,9 @@ func (r *Runtime) builtinJSON_decodeToken(d *json.Decoder, tok json.Token) (Valu
 	return nil, fmt.Errorf("Unexpected token (%T): %v", tok, tok)
 }
 
-func (r *Runtime) builtinJSON_decodeValue(d *json.Decoder) (Value, error) {
-	tok, err := d.Token()
-	if err != nil {
-		return nil, err
-	}
-	return r.builtinJSON_decodeToken(d, tok)
-}
-
-func (r *Runtime) builtinJSON_decodeObject(d *json.Decoder) (*Object, error) {
-	object := r.NewObject()
-	for {
-		key, end, err := r.builtinJSON_decodeObjectKey(d)
-		if err != nil {
-			return nil, err
-		}
-		if end {
-			break
-		}
-		value, err := r.builtinJSON_decodeValue(d)
-		if err != nil {
-			return nil, err
-		}
-
-		object.self._putProp(unistring.NewFromString(key), value, true, true, true)
-	}
-	return object, nil
-}
-
-func (r *Runtime) builtinJSON_decodeObjectKey(d *json.Decoder) (string, bool, error) {
-	tok, err := d.Token()
-	if err != nil {
-		return "", false, err
-	}
-	switch tok := tok.(type) {
-	case json.Delim:
-		if tok == '}' {
-			return "", true, nil
-		}
-	case string:
-		return tok, false, nil
-	}
-
-	return "", false, fmt.Errorf("Unexpected token (%T): %v", tok, tok)
-}
-
-func (r *Runtime) builtinJSON_decodeArray(d *json.Decoder) (*Object, error) {
-	var arrayValue []Value
-	for {
-		tok, err := d.Token()
-		if err != nil {
-			return nil, err
-		}
-		if delim, ok := tok.(json.Delim); ok {
-			if delim == ']' {
-				break
-			}
-		}
-		value, err := r.builtinJSON_decodeToken(d, tok)
-		if err != nil {
-			return nil, err
-		}
-		arrayValue = append(arrayValue, value)
-	}
-	return r.newArrayValues(arrayValue), nil
-}
-
 func (r *Runtime) builtinJSON_reviveWalk(reviver func(FunctionCall) Value, holder *Object, name Value) Value {
+	r.vm.enterNative()
+	defer r.vm.leaveNative()
 	value := nilSafe(holder.get(name, nil))
 
 	if object, ok := value.(*Object); ok {
@@ -287,6 +281,8 @@ func (ctx *_builtinJSON_stringifyContext) do(v Value) bool {
 }
 
 func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
+	ctx.r.vm.enterNative()
+	defer ctx.r.vm.leaveNative()
 	value := nilSafe(holder.get(key, nil))
 
 	switch value.(type) {
