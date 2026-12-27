@@ -222,11 +222,14 @@ func (r *Runtime) newPromiseReactionJob(reaction *promiseReaction, argument Valu
 			}
 		}
 		if reaction.capability != nil {
-			if fulfill {
-				reaction.capability.resolve(handlerResult)
-			} else {
-				reaction.capability.reject(handlerResult)
-			}
+			// These can be functions of a script, and there is no caller to throw to.
+			_ = r.vm.try(func() {
+				if fulfill {
+					reaction.capability.resolve(handlerResult)
+				} else {
+					reaction.capability.reject(handlerResult)
+				}
+			})
 		}
 	}
 }
