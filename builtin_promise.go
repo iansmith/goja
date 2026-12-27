@@ -631,7 +631,7 @@ func (r *Runtime) wrapPromiseReaction(fObj *Object) func(interface{}) error {
 }
 
 // NewPromise creates and returns a Promise and resolving functions for it.
-// The returned errors will be uncatchable errors, such as InterruptedError or StackOverflowError, which should be propagated upwards.
+// The returned errors will be uncatchable errors, such as InterruptedError, which should be propagated upwards.
 // Exceptions are handled through [PromiseRejectionTracker].
 //
 // WARNING: The returned values are not goroutine-safe and must not be called in parallel with VM running.

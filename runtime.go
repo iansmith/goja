@@ -344,6 +344,9 @@ func (e *InterruptedError) Unwrap() error {
 	return nil
 }
 
+// StackOverflowError used to be returned when the call stack limit was exceeded.
+//
+// Deprecated: exceeding the limit throws a RangeError, see [Runtime.SetMaxCallStackSize].
 type StackOverflowError struct {
 	baseUncatchableException
 }
@@ -1580,6 +1583,12 @@ func asUncatchableException(v interface{}) error {
 func (r *Runtime) RunProgram(p *Program) (result Value, err error) {
 	vm := r.vm
 	recursive := len(vm.callStack) > 0
+	if recursive {
+		// before the deferred function, which pops the frame
+		if ex := vm.checkCallStack(); ex != nil {
+			return nil, ex
+		}
+	}
 	defer func() {
 		if recursive {
 			vm.sp -= 2
@@ -2639,9 +2648,11 @@ func (r *Runtime) SetParserOptions(opts ...parser.Option) {
 	r.parserOptions = opts
 }
 
-// SetMaxCallStackSize sets the maximum function call depth. When exceeded, a *StackOverflowError is thrown and
-// returned by RunProgram or by a Callable call. This is useful to prevent memory exhaustion caused by an
-// infinite recursion. The default value is math.MaxInt32.
+// SetMaxCallStackSize sets the maximum function call depth. When exceeded, a RangeError ("Maximum call stack size
+// exceeded") is thrown, which a script can catch, as in other engines. If it does not, the error is returned by
+// RunProgram or by a Callable call as an *Exception. This is useful to prevent memory exhaustion caused by an
+// infinite recursion. It does not bound the running time: a script that catches the error can go on. Use
+// Interrupt() for that. The default value is math.MaxInt32.
 // This method (as the rest of the Set* methods) is not safe for concurrent use and may only be called
 // from the vm goroutine or when the vm is not running.
 func (r *Runtime) SetMaxCallStackSize(size int) {

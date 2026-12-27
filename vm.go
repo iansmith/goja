@@ -1061,10 +1061,16 @@ func (vm *vm) saveCtx(ctx *context) {
 		vm.prg, vm.stash, vm.privEnv, vm.newTarget, vm.result, vm.pc, vm.sb, vm.args
 }
 
-func (vm *vm) pushCtx() {
+// checkCallStack returns the exception pushCtx() would throw, or nil if there is room for another frame.
+func (vm *vm) checkCallStack() *Exception {
 	if len(vm.callStack) > vm.maxCallStackSize {
-		ex := &StackOverflowError{}
-		ex.stack = vm.captureStack(nil, 0)
+		return vm.exceptionFromValue(rangeError("Maximum call stack size exceeded"))
+	}
+	return nil
+}
+
+func (vm *vm) pushCtx() {
+	if ex := vm.checkCallStack(); ex != nil {
 		panic(ex)
 	}
 	vm.callStack = append(vm.callStack, context{})

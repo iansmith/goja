@@ -1105,7 +1105,12 @@ type genEnterNextCtx struct {
 	callStackLen, tryStackLen int
 }
 
-func (g *generator) enterNext() (ctx genEnterNextCtx) {
+// enterNext resumes the context of the generator. If there is no room for it on the call stack it returns the
+// exception, which completes the generator, and in that case leaveNext() must not be called.
+func (g *generator) enterNext() (ctx genEnterNextCtx, ex *Exception) {
+	if ex = g.vm.checkCallStack(); ex != nil {
+		return
+	}
 	g.vm.pushCtx()
 	ctx.callStackLen, ctx.tryStackLen = len(g.vm.callStack), len(g.vm.tryStack)
 	g.vm.pushTryFrame(tryPanicMarker, -1)
@@ -1122,7 +1127,10 @@ func (g *generator) leaveNext(ctx genEnterNextCtx) {
 }
 
 func (g *generator) next(v Value) (Value, resultType, *Exception) {
-	ctx := g.enterNext()
+	ctx, ex := g.enterNext()
+	if ex != nil {
+		return nil, resultNormal, ex
+	}
 	defer g.leaveNext(ctx)
 
 	if v != nil {
@@ -1133,10 +1141,13 @@ func (g *generator) next(v Value) (Value, resultType, *Exception) {
 }
 
 func (g *generator) nextThrow(v interface{}) (Value, resultType, *Exception) {
-	ctx := g.enterNext()
+	ctx, ex := g.enterNext()
+	if ex != nil {
+		return nil, resultNormal, ex
+	}
 	defer g.leaveNext(ctx)
 
-	ex := g.vm.handleThrow(v)
+	ex = g.vm.handleThrow(v)
 	if ex != nil {
 		return nil, resultNormal, ex
 	}
@@ -1386,7 +1397,10 @@ func (g *generatorObject) _return(v Value) Value {
 
 	g.gen.returning = v
 	g.state = genStateExecuting
-	ctx := g.gen.enterNext()
+	ctx, ex := g.gen.enterNext()
+	if ex != nil {
+		return g.step(nil, resultNormal, ex)
+	}
 	// Deferred before enterNextFinallyFrame() and restoreStacks(): both may close iterators, i.e. run JS that can
 	// be interrupted.
 	defer g.gen.leaveNext(ctx)

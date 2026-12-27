@@ -1955,7 +1955,7 @@ func TestInterruptWithPromises(t *testing.T) {
 	}
 }
 
-// When an async function or a generator is aborted (an Interrupt, a StackOverflowError, ...) while it is running,
+// When an async function or a generator is aborted (e.g. by an Interrupt) while it is running,
 // the frames pushed on entry must not be left on the call stack / try stack. If they are, the runtime never
 // considers itself "left" again (len(vm.callStack) != 0), so the job queue is never drained: every later await
 // continuation and promise reaction silently stops running.
@@ -2858,17 +2858,20 @@ func TestStackOverflowResumingGenerator(t *testing.T) {
 			vm.SetMaxCallStackSize(50)
 			res, err := vm.RunString(`
 			function* g() { yield 1; yield 2; }
-			let caught;
-			const its = [];
-			function deep() {
+			const its = [], threw = [];
+			for (let i = 0; i < 60; i++) {
 				const it = g();
 				it.next();
 				its.push(it);
-				try { deep(); } catch (e) {}
-				try { it.` + method + `; } catch (e) { if (e instanceof RangeError) caught = it; }
 			}
-			try { deep(); } catch (e) {}
-			caught === undefined ? "not hit" : JSON.stringify(caught.next());
+			function deep() {
+				const it = its.pop();
+				try { deep(); } catch (e) {}
+				try { it.` + method + `; } catch (e) { if (e instanceof RangeError) threw.push(it); }
+			}
+			deep();
+			// The deepest call has room for the native method, but not for the generator.
+			threw.map(it => JSON.stringify(it.next())).join();
 			`)
 			if err != nil {
 				t.Fatal(err)
@@ -2886,9 +2889,12 @@ func TestStackOverflowInNestedRunProgram(t *testing.T) {
 	for size := 1; size <= 32; size++ {
 		vm := New()
 		vm.SetMaxCallStackSize(size)
-		var overflows int
+		var overflows, running int
 		if err := vm.Set("run", func() {
-			if _, err := vm.RunString(`walk()`); err != nil {
+			running++
+			_, err := vm.RunString(`walk()`)
+			running-- // skipped if RunString() panics
+			if err != nil {
 				if !isStackOverflow(err) {
 					t.Errorf("max call stack size %d: %T: %v", size, err, err)
 				}
@@ -2909,8 +2915,11 @@ func TestStackOverflowInNestedRunProgram(t *testing.T) {
 		if n := res.ToInteger(); n < 0 || n > 1 {
 			t.Fatalf("max call stack size %d: %d calls did not return", size, n)
 		}
-		if overflows > 1 {
+		if size > 2 && overflows != 1 {
 			t.Fatalf("max call stack size %d: %d overflows", size, overflows)
+		}
+		if running != 0 {
+			t.Fatalf("max call stack size %d: RunString() panicked", size)
 		}
 		assertNoLeakedFrames(t, vm)
 	}
